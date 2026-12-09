@@ -103,6 +103,9 @@ export class Game {
   pickups: Pickup[] = [];
   /** The gun on the floor that G would pick up, if the player is standing on it. */
   armedGun: Pickup | null = null;
+  /** Whether a gun has already hit the floor in this room — the last-kill
+   *  guarantee only fires when the room still owes you one. */
+  roomGunDropped = false;
   mods: Mods = { speed: 1, dashCd: 1, comboWindow: 1, focusMax: 1, iframes: 1 };
   /** Everything found this run, for the end-of-run card. */
   kit: { guns: string[]; mods: string[]; gear: string[] } = { guns: [], mods: [], gear: [] };
@@ -274,6 +277,7 @@ export class Game {
     this.enemies.length = 0;
     this.bullets.length = 0;
     this.pickups.length = 0;
+    this.roomGunDropped = false;
     this.exit = null;
     this.exitDwell = 0;
     this.fx.clear();
@@ -497,44 +501,12 @@ export class Game {
     this.exit = { x, y, t: 0, dx: best.x, dy: best.y, side: best.side };
     this.exitAngle = angleTo(p.x, p.y, best.x, best.y);
     this.exitDwell = 0;
-    this.spawnRoomLoot();
     this.banner = {
       title: 'THE DOOR IS OPEN',
       sub: 'take what you want — the rest stays here',
       t: 2.2,
       max: 2.2,
     };
-  }
-
-  private spawnRoomLoot() {
-    const rand = Math.random;
-    const idx = this.roomIndex;
-    const p = this.player;
-    const spots: { x: number; y: number }[] = [];
-    for (let i = 0; i < 24 && spots.length < 6; i++) {
-      const x = p.x + (rand() - 0.5) * 460;
-      const y = p.y + (rand() - 0.5) * 340;
-      if (x > 40 && y > 40 && x < this.room.w - 40 && y < this.room.h - 40) spots.push({ x, y });
-    }
-    const spot = (i: number) => spots[i % Math.max(1, spots.length)] ?? { x: p.x, y: p.y };
-
-    // A parts box, always.
-    const mod = pickMods(1, idx, rand)[0];
-    if (mod) this.dropPickup(spot(0).x, spot(0).y, 'mod', mod);
-
-    // A gun, if there is one worth carrying into this room.
-    const carried = p.weapons.map((w) => w.def.id);
-    if (idx % 2 === 0 || this.room.isBoss) {
-      const gun = randomGun(idx, carried, rand);
-      const mods = pickMods(this.room.isBoss ? 2 : 1, idx, rand);
-      this.dropPickup(spot(1).x, spot(1).y, 'weapon', undefined, gun, mods);
-    }
-
-    // Gear, sometimes. A suit, a marker, the corgi.
-    const gear = gearFor(idx, rand, this.kit.gear);
-    if (gear && rand() < 0.7) this.dropPickup(spot(2).x, spot(2).y, 'gear', undefined, undefined, undefined, gear);
-
-    if (rand() < 0.6) this.dropPickup(spot(5).x, spot(5).y, 'ammo');
   }
 
   private updateExit(dt: number) {
@@ -1793,23 +1765,44 @@ export class Game {
       this.camera.addPunch(0.1);
     }
 
-    // Drops. The men leave their guns; the heavy ones leave fitted ones.
-    if (Math.random() < (e.isBoss ? 1 : 0.34)) this.dropPickup(e.x, e.y, 'ammo');
-    if (Math.random() < (e.isBoss ? 1 : 0.07)) this.dropPickup(e.x, e.y, 'health');
+    // Drops: everything a man was carrying goes down where he fell — no
+    // end-of-room dump, the floor is stocked kill by kill.
+    if (Math.random() < (e.isBoss ? 1 : 0.4)) this.dropPickup(e.x, e.y, 'ammo');
+    if (Math.random() < (e.isBoss ? 1 : 0.09)) this.dropPickup(e.x, e.y, 'health');
     if (e.kind === 'ronin') {
       // The blade is his whole business. It goes down with him, and it goes.
       this.dropPickup(e.x, e.y, 'katana');
       if (Math.random() < 0.6) this.dropPickup(e.x + 30, e.y + 10, 'health');
     }
-    const gunChance = e.isBoss ? 1 : e.kind === 'rusher' ? 0.04 : 0.16;
+    const gunChance = e.isBoss ? 1 : e.kind === 'rusher' ? 0.06 : 0.24;
     if (Math.random() < gunChance) {
       const gun = dropGunFor(e.kind, this.roomIndex, Math.random);
-      if (gun) this.dropPickup(e.x, e.y, 'weapon', undefined, gun.id, gun.mods);
+      if (gun) {
+        this.dropPickup(e.x, e.y, 'weapon', undefined, gun.id, gun.mods);
+        this.roomGunDropped = true;
+      }
     }
     // Somebody was carrying spare parts.
-    if (!e.isBoss && Math.random() < 0.1) {
+    if (!e.isBoss && Math.random() < 0.14) {
       const mod = pickMods(1, this.roomIndex, Math.random)[0];
       if (mod) this.dropPickup(e.x, e.y, 'mod', mod);
+    }
+    // Gear comes off a man, or off the Cleaner — never off a table at the end.
+    if (e.isBoss || Math.random() < 0.05) {
+      const gear = gearFor(this.roomIndex, Math.random, this.kit.gear);
+      if (gear) this.dropPickup(e.x + 22, e.y - 10, 'gear', undefined, undefined, undefined, gear);
+    }
+    // Last man down: the room still owes you the gun it would have stocked.
+    if (
+      !e.isBoss && !this.roomGunDropped &&
+      this.aliveEnemyCount() === 0 && this.room.pendingSpawns.length === 0 &&
+      (this.roomIndex % 2 === 0 || this.room.isBoss)
+    ) {
+      const carried = this.player.weapons.map((w) => w.def.id);
+      const gun = randomGun(this.roomIndex, carried, Math.random);
+      const mods = pickMods(1, this.roomIndex, Math.random);
+      this.dropPickup(e.x, e.y, 'weapon', undefined, gun, mods);
+      this.roomGunDropped = true;
     }
   }
 
@@ -1843,8 +1836,10 @@ export class Game {
       const k = this.pickups[i];
       k.t += dt;
       const d = Math.hypot(p.x - k.x, p.y - k.y);
-      if (d < 150) {
-        // magnet
+      const still = k.kind === 'weapon' || k.kind === 'katana';
+      if (d < 150 && !still) {
+        // magnet — small things lean toward you; guns and blades do not move
+        // after they land. What you see on the floor is where they fell.
         const a = angleTo(k.x, k.y, p.x, p.y);
         const pull = 620 * (1 - d / 150);
         k.vx += Math.cos(a) * pull * dt;
@@ -1854,7 +1849,7 @@ export class Game {
       k.vy = damp(k.vy, 0, 3, dt);
       k.x += k.vx * dt;
       k.y += k.vy * dt;
-      if (k.kind === 'weapon' || k.kind === 'katana') {
+      if (still) {
         if (d < 64 && d < armedD) {
           armedD = d;
           this.armedGun = k;
