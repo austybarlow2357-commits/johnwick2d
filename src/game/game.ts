@@ -2026,7 +2026,7 @@ export class Game {
   }
 
   private drawTitle(ctx: CanvasRenderingContext2D) {
-    this.veil(ctx, 0.62);
+    this.veil(ctx, 0.74);
     const t = this.titleT;
     const cx = this.vw / 2;
 
