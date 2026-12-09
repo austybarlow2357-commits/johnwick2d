@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:single": "tsc --noEmit && vite build --config vite.single.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "start": "node tools/serve.mjs",
@@ -22,6 +23,7 @@
     "@playwright/test": "^1.65.2",
     "typescript": "^5.6.3",
     "vite": "^5.4.11",
+    "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^2.1.5"
   }
 }

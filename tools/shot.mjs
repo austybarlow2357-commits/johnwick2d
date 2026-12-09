@@ -25,7 +25,10 @@ const [query = '?auto=1', out = 'game.png', w = '1600', h = '900', waitMs = '350
   process.argv.slice(2);
 const base = process.env.URL ?? 'http://localhost:4173';
 const port = 9333;
-const url = `${base}/${query.replace(/^\//, '')}`;
+// file:// bases (the school build) take the query as a suffix, not a path.
+const url = base.endsWith('.html')
+  ? base + (query && !query.endsWith('.html') ? (query.startsWith('?') ? query : `?${query}`) : '')
+  : `${base}/${query.replace(/^\//, '')}`;
 
 await mkdir(shots, { recursive: true });
 const file = join(shots, out);

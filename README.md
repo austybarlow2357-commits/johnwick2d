@@ -150,3 +150,14 @@ process is `SIGKILL`ed at the end so it can never hang.
 - **Gunshots** are three layers each — the supersonic crack, the body of the note in
   the room, and the boom in the chest — plus a mechanical click. The suppressor kills
   the crack and halves the rest, which is why a suppressed gun feels quiet, not weak.
+## The school build
+
+One file, no server:
+
+```
+npm run build:single   # writes BABA-YAGA.html (everything inlined)
+```
+
+Email it, drop it on a USB stick, or open it straight from
+Downloads — it runs from `file://` with zero network. Gamepad works too
+(USB or Bluetooth) on top of keyboard+mouse.
