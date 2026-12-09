@@ -535,3 +535,64 @@ test('gunfire through a wall alerts once: walk to it, look around, fight on sigh
   expect(res.turned, 'and looks around until he finds you').toBeGreaterThan(0.2);
   expect(res.fought, 'seeing you starts the fight again').toBe('seek');
 });
+
+test('THE JOB rebuilds the real rooms in three.js and plays through them', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.startSnipe();
+  });
+  await expect.poll(async () => (await snap(page)).state).toBe('snipe');
+
+  // The three.js canvas is up and the 2D one is behind it.
+  const jobVis = await page.evaluate(() => {
+    const j = document.getElementById('job3d') as HTMLCanvasElement;
+    return { display: getComputedStyle(j).display, w: j.width, h: j.height };
+  });
+  expect(jobVis.display).toBe('block');
+  expect(jobVis.w, 'the 3D canvas has real pixels').toBeGreaterThan(100);
+
+  // It holds the actual run's rooms — same size, same biome as the game's.
+  const rooms = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const s = g.snipe;
+    return {
+      rooms: s.rooms.length,
+      roomNames: s.rooms.map((r: { biome: { name: string } }) => r.biome.name),
+      gameBiome: g.room.biome.name,
+      views: s.roomViews.length,
+      enemies: s.enemies.length,
+    };
+  });
+  expect(rooms.rooms).toBe(3);
+  expect(rooms.views).toBe(3);
+  expect(rooms.enemies, 'hosts are already inside').toBeGreaterThanOrEqual(2);
+  expect(rooms.roomNames[0]).toBe(rooms.gameBiome);
+
+  // Shoot the diorama: the mag goes down and a tracer appears.
+  await page.waitForTimeout(1500); // let the intro settle into play
+  await page.mouse.move(640, 360);
+  await page.mouse.down();
+  await page.waitForTimeout(120);
+  await page.mouse.up();
+  const shot = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const s = g.snipe;
+    return { mag: s.mag, tracers: s.tracers.length, phase: s.phase };
+  });
+  expect(shot.phase).toBe('play');
+  expect(shot.mag, 'the rifle fired').toBeLessThan(6);
+
+  // Escape goes back to the lobby, and the 2D canvas takes over again.
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await snap(page)).state).toBe('title');
+  const jobGone = await page.evaluate(() => getComputedStyle(document.getElementById('job3d') as HTMLCanvasElement).display);
+  expect(jobGone).toBe('none');
+
+  const errs = await page.evaluate(() => (window as unknown as { __errors: string[] }).__errors);
+  expect(errs, 'no runtime errors').toEqual([]);
+});

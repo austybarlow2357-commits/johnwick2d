@@ -14,6 +14,9 @@
       }
       #app { position: fixed; inset: 0; }
       canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+      /* THE JOB draws into #job3d; #game sits on top as a transparent HUD
+         layer. The HUD canvas only asks for alpha in 3D mode. */
+      #job3d { display: none; position: absolute; inset: 0; }
       #boot {
         position: fixed; inset: 0; display: grid; place-items: center;
         color: #6b6f7d; letter-spacing: 0.4em; font-size: 12px; text-transform: uppercase;
@@ -21,7 +24,7 @@
     </style>
   </head>
   <body>
-    <div id="app"><canvas id="game"></canvas></div>
+    <div id="app"><canvas id="job3d"></canvas><canvas id="game"></canvas></div>
     <div id="boot">entering the continental…</div>
     <script type="module" src="/src/main.ts"></script>
   </body>

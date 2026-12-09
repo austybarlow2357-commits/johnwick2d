@@ -1,6 +1,6 @@
 import type { Biome, EnemyKind, Prop, Room, Wave } from './types.js';
 import { RNG, clamp } from '../core/math.js';
-import { biomeForFloor, budgetFor, costOf, enemyPoolFor, BOSS_CYCLE } from '../data/palette.js';
+import { biomeForFloor, budgetFor, costOf, enemyPoolFor, wantsRonin, BOSS_CYCLE } from '../data/palette.js';
 import { makeFloorCanvas, propTint } from '../render/props.js';
 import { inSpawnZone, makeProp, overlapsAny } from './physics.js';
 
@@ -26,6 +26,8 @@ interface LayoutCtx {
   props: Prop[];
   id: number;
   biome: Biome;
+  /** Rooftops: no perimeter, an open sky. The furniture packs still fill them. */
+  outdoor: boolean;
 }
 
 function add(
@@ -72,6 +74,8 @@ function wallRun(
   gap?: { at: number; width: number },
 ) {
   const inset = 64;
+  // On the roof there is no perimeter to run walls between — only interior ones.
+  if (c.outdoor && !gap) return;
   const a = from + inset;
   const b = to - inset;
   if (!gap) {
@@ -434,6 +438,14 @@ function buildWaves(
     let budget = total * (wi === count - 1 ? 0.55 : 0.45 / Math.max(1, count - 1)) + (wi === 0 ? total * 0.2 : 0);
     if (isBoss) budget = wi === 0 ? 0 : 3 + index * 0.8;
     const spawns: Wave['spawns'] = [];
+    // The contract: a lone Ronin arrives with the last wave — one room before
+    // the Cleaner without fail, and a coin-flip after that.
+    const ronin = !isBoss && wi === count - 1 && wantsRonin(index, () => rng.range(0, 1));
+    if (ronin) {
+      const door = rng.pick(doors);
+      const p = spawnPointFor(door, rng, w, h);
+      spawns.push({ kind: 'ronin', x: p.x, y: p.y, dx: door.x, dy: door.y });
+    }
     let guard = 0;
     while (budget > 0.8 && guard++ < 40) {
       const kind: EnemyKind = isBoss && wi === 0 && spawns.length === 0 ? bossKind : rng.pick(pool);
@@ -485,9 +497,13 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
     }
   }
 
+  // Rooftops: the run ends on an open sky, so every side is a door and the
+  // perimeter wall steps down to a knee-high ledge.
+  const outdoor = index > 0 && (index + 1) % 10 === 0;
+
   // Doors sit on the outer wall, aligned with where the structure leads.
   const doors: Room['doors'] = [];
-  if (isBoss || structure === 'open') {
+  if (outdoor || isBoss || structure === 'open') {
     doors.push({ x: w / 2, y: 17, side: 'n' });
     doors.push({ x: w / 2, y: h - 17, side: 's' });
     doors.push({ x: 17, y: h / 2, side: 'w' });
@@ -505,7 +521,7 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
   }
 
   const props: Prop[] = [];
-  const ctx: LayoutCtx = { rng, w, h, props, id: 1, biome };
+  const ctx: LayoutCtx = { rng, w, h, props, id: 1, biome, outdoor };
   const zones = buildStructure(ctx, structure);
   const packs = PACKS[biome.id] ?? PACKS.continental;
   const pack = isBoss ? bossPack : packs[rng.int(0, packs.length - 1)];
@@ -572,7 +588,7 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
     time: 0,
     kills: 0,
     damageTaken: 0,
-    floorCanvas: makeFloorCanvas(biome, w, h, (seed + index) >>> 0, doors),
+    floorCanvas: makeFloorCanvas(biome, w, h, (seed + index) >>> 0, doors, outdoor),
     name: isBoss ? `FLOOR ${floor} — ${bossForRoom(index).name}` : names[index % names.length],
     nextName,
     nextBiome,

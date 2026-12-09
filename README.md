@@ -50,6 +50,7 @@ npm run shot      # a screenshot over CDP, for checking the look
 | Focus (bullet time) | hold `E` | hold `B` |
 | Pause | `Esc` / `P` | `Start` |
 | Mute | `M` | — |
+| The Job (3D) | `J` on the title screen | — |
 | Difficulty | `1` `2` `3` on the title screen | — |
 
 Touch works too: a virtual stick on the left, aim-and-fire anywhere on the right.
@@ -105,13 +106,33 @@ There is no upgrade menu. Everything comes off the floor:
 
 ---
 
+## THE JOB (3D)
+
+The title screen offers two doors. **THE RUN** is the shooter above. **THE JOB** is the
+same night, rebuilt in three.js — the actual rooms of your current run, generated from
+the same seed, laid side by side as one long cutaway on a night street. You are outside,
+on the pavement, with a rifle and the whole facade in one glance.
+
+- The hosts come in through the doors in waves; put them down through the open fronts.
+- Rounds keep going through whoever stands behind the first man — gun kata, at distance.
+- **Daisy is inside.** She works the rooms on her own: chases, bites, kills on her own
+  score. The end screen counts your kills and hers separately.
+- Five waves, six hearts, one magazine of six. `R` to reload, `Esc` back to the lobby.
+- Your best score persists between runs (`continental-job-best`).
+
+It is the whole game in a different lens — same rooms, same enemies, same dog — rendered
+by the same `drawHumanoid()` code, flattened into billboards. The 3D layer is a second
+canvas under the HUD canvas; the HUD is one transparent 2D layer on top of it.
+
+---
+
 ## Layout
 
 ```
 src/
   core/       math (seeded RNG, damping), input, camera, synthesized audio
   data/       palette + biomes + enemy definitions
-  game/       types, weapons, roomgen, physics, fx, the Game class
+  game/       types, weapons, roomgen, physics, fx, the Game class, snipe (THE JOB)
   render/     props (baked floors), characters, decals, lighting
 tools/
   serve.mjs   zero-dependency static server for dist/
@@ -134,9 +155,11 @@ process is `SIGKILL`ed at the end so it can never hang.
 
 ## Notes on the implementation
 
-- **2D, deliberately.** The reference shot *is* a floor plan. 2D gives exact hit
-  detection and a fast iterate-and-look loop; the renderer is isolated behind
-  `draw()` so three.js could be dropped in later without touching the game.
+- **2D, deliberately — with one 3D exception.** The reference shot *is* a floor plan.
+  2D gives exact hit detection and a fast iterate-and-look loop. THE JOB is the
+  exception: a three.js cutaway of the real rooms, with the characters and props
+  rebuilt from the same data. The renderer is isolated behind `draw()` so the 3D
+  layer never touches the shooter's frame.
 - **Fake height.** Props and characters are drawn as a footprint plus an extruded top
   face with a projected shadow — enough to read as volume from above.
 - **Lighting** is a darkness layer with lights punched out of it (`destination-out`),

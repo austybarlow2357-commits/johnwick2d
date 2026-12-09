@@ -49,6 +49,8 @@ export interface HumanoidOpts {
   whip?: number;
   /** 0..1 — crouched: a lower stance and a compressed frame. */
   crouch?: number;
+  /** Carrying the katana: it rides his back, sheathed. */
+  katana?: boolean;
 }
 
 /** What the silhouette is, once you know who is wearing it. */
@@ -71,6 +73,8 @@ interface Build {
   hat: 'fedora' | 'cap' | 'none';
   bandolier: boolean;
   plate: boolean;
+  /** How much the coat flares as a skirt from the waist down — a sash. */
+  coatTail?: number;
 }
 
 const BUILDS: Record<string, Build> = {
@@ -127,7 +131,12 @@ const BUILDS: Record<string, Build> = {
   winston: {
     shoulder: 1.4, depth: 1.02, coat: 0.5, head: 0.45,
     hair: 'slick', beard: false, rolled: false, earpiece: false,
-    hat: 'none', bandolier: false, plate: false, glasses: true,
+    hat: 'none', bandolier: false, plate: false, glasses: true, coatTail: 0,
+  },
+  ronin: {
+    shoulder: 1.28, depth: 0.94, coat: 0.1, head: 0.44,
+    hair: 'crop', beard: false, rolled: false, earpiece: false,
+    hat: 'none', bandolier: true, plate: false, coatTail: 0.9,
   },
 };
 

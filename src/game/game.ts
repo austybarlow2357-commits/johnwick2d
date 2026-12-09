@@ -6,7 +6,7 @@ import { Camera } from '../core/camera.js';
 import { Input } from '../core/input.js';
 import { Audio } from '../core/audio.js';
 import { DecalLayer } from '../render/decals.js';
-import { Lighting, glow } from '../render/lighting.js';
+import { glow } from '../render/lighting.js';
 import { drawProp, propShadow, roundRect, themedDoor } from '../render/props.js';
 import { drawCorgi, drawCorpse, drawHumanoid, drawShadow } from '../render/characters.js';
 import { ENEMIES, JOHN, BOSS_CYCLE } from '../data/palette.js';
@@ -81,7 +81,6 @@ export class Game {
   camera = new Camera();
   audio = new Audio();
   fx = new FX();
-  lighting = new Lighting();
   decals: DecalLayer | null = null;
 
   state: GameState = 'title';
@@ -116,6 +115,8 @@ export class Game {
    */
   playerNoise = 1;
   moveNoise = 0;
+  /** The angle of the way out while the room is clear — the guide arrow rides it. */
+  exitAngle: number | null = null;
   /** How loud the player currently is, for the ears: 0 crouched or still, 1 walking. */
   hasDaisy = false;
   daisy = { x: 0, y: 0, face: 0, barkCd: 6, t: 0 };
@@ -152,7 +153,9 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d', { alpha: false })!;
+    // Transparent from the start: in 2D the draw() paints the night-black
+    // backdrop itself; in THE JOB the canvas is a HUD layer over the 3D world.
+    this.ctx = canvas.getContext('2d', { alpha: true })!;
     this.player = this.makePlayer();
     this.room = generateRoom(0, 12345);
     this.resize();
@@ -204,6 +207,7 @@ export class Game {
       invulnTell: 0, walkPhase: 0, muzzle: 0,
       meleeHit: false,
       crouch: false, crouchT: 0, moveNoise: 0,
+      katana: false,
       launchedT: 0, launchedDirX: 1, launchedDirY: 0, launchedHit: false,
     };
   }
@@ -257,7 +261,6 @@ export class Game {
     this.room = generateRoom(this.roomIndex, this.seed, d.budget);
     const r = this.room;
     this.decals = new DecalLayer(r.w, r.h, (this.seed + this.roomIndex * 31) >>> 0);
-    this.lighting.resize(r.w, r.h);
     this.camera.setRoom(r.w, r.h);
     this.player.x = r.w / 2;
     this.player.y = r.h / 2;
@@ -389,8 +392,10 @@ export class Game {
   // --------------------------------------------------------------------------
 
   startSnipe() {
-    this.snipe = new SnipeJob((Math.random() * 1e9) >>> 0, this.input, this.audio);
+    this.snipe = new SnipeJob((Math.random() * 1e9) >>> 0, this.input, this.audio, this.roomsForJob());
     this.state = 'snipe';
+    this.showJob3D(true);
+    this.resize();
     this.audio.resume();
     if (!this.audio.muted) this.audio.started = true;
     this.audio.startMusic();
@@ -408,11 +413,33 @@ export class Game {
     if (res === 'title') {
       this.snipe = null;
       this.state = 'title';
+      this.showJob3D(false);
+      this.resize();
       this.menuIndex = 1;
       this.audio.setIntensity(0.3);
     } else if (res === 'retry') {
-      this.snipe = new SnipeJob((Math.random() * 1e9) >>> 0, this.input, this.audio);
+      s.dispose();
+      this.snipe = new SnipeJob((Math.random() * 1e9) >>> 0, this.input, this.audio, this.roomsForJob());
     }
+  }
+
+  /** THE JOB owns the second canvas; the 2D game owns the first. */
+  private showJob3D(on: boolean) {
+    const job = document.getElementById('job3d');
+    if (job) job.style.display = on ? 'block' : 'none';
+    // The HUD canvas sits over the 3D world while THE JOB is up; otherwise it
+    // is the whole game and the 3D canvas hides behind it.
+    this.canvas.style.zIndex = on ? '2' : '1';
+    this.canvas.style.position = on ? 'absolute' : '';
+  }
+
+  /** The three rooms currently being worked — THE JOB rebuilds them in 3D. */
+  private roomsForJob(): Room[] {
+    const out: Room[] = [];
+    for (let i = 0; i < 3; i++) {
+      out.push(generateRoom(this.roomIndex + i, this.seed));
+    }
+    return out;
   }
 
   private updatePaused(dt: number) {
@@ -468,6 +495,7 @@ export class Game {
     else if (best.side === 'w') x += inward;
     else x -= inward;
     this.exit = { x, y, t: 0, dx: best.x, dy: best.y, side: best.side };
+    this.exitAngle = angleTo(p.x, p.y, best.x, best.y);
     this.exitDwell = 0;
     this.spawnRoomLoot();
     this.banner = {
@@ -525,6 +553,7 @@ export class Game {
 
   private leaveRoom() {
     this.exit = null;
+    this.exitAngle = null;
     this.exitDwell = 0;
     this.audio.ui(true);
     this.roomIndex++;
@@ -929,31 +958,39 @@ export class Game {
     const p = this.player;
     const reach = p.r * 2.9;
     const arc = 1.5;
+    // The katana: longer, wider, twice the edge — and it goes through shields.
+    const katana = p.katana;
+    const reachK = katana ? p.r * 3.8 : reach;
+    const arcK = katana ? 1.9 : arc;
+    const dmgK = katana ? 105 : 62;
     let hitAny = false;
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const d = Math.hypot(e.x - p.x, e.y - p.y);
-      if (d > reach + e.r) continue;
+      if (d > reachK + e.r) continue;
       const a = angleTo(p.x, p.y, e.x, e.y);
       let diff = Math.abs(((a - p.meleeAngle + Math.PI) % TAU) - Math.PI);
       if (diff > Math.PI) diff = TAU - diff;
-      if (diff > arc) continue;
+      if (diff > arcK) continue;
       hitAny = true;
-      const dmg = 62;
       e.stun = Math.max(e.stun, 0.75);
       e.knockX += Math.cos(a) * 420;
       e.knockY += Math.sin(a) * 420;
-      this.damageEnemy(e, dmg, a, true);
-      this.fx.sparks(e.x, e.y, a, 8, '#fff2c8', 1.1);
+      this.damageEnemy(e, dmgK, a, true, katana);
+      this.fx.sparks(e.x, e.y, a, katana ? 12 : 8, katana ? '#dfe8f6' : '#fff2c8', 1.1);
     }
     // Whipping a prop breaks it.
     for (const pr of this.room.props) {
       if (pr.dead || !pr.destructible) continue;
-      if (Math.hypot(pr.x - p.x, pr.y - p.y) < reach + Math.max(pr.w, pr.h) / 2) {
-        this.hitProp(pr, 40, p.meleeAngle);
+      if (Math.hypot(pr.x - p.x, pr.y - p.y) < reachK + Math.max(pr.w, pr.h) / 2) {
+        this.hitProp(pr, katana ? 70 : 40, p.meleeAngle);
       }
     }
-    this.fx.ring(p.x + Math.cos(p.meleeAngle) * reach * 0.6, p.y + Math.sin(p.meleeAngle) * reach * 0.6, 26, 'rgba(255,240,200,0.9)', 0.22);
+    this.fx.ring(
+      p.x + Math.cos(p.meleeAngle) * reachK * 0.6,
+      p.y + Math.sin(p.meleeAngle) * reachK * 0.6,
+      katana ? 34 : 26, katana ? 'rgba(223,232,246,0.9)' : 'rgba(255,240,200,0.9)', 0.22,
+    );
     this.camera.addShake(hitAny ? 5 : 2);
     if (hitAny) {
       this.hitStop = Math.max(this.hitStop, 0.055);
@@ -1035,6 +1072,10 @@ export class Game {
       wpT: 0.5 + Math.random() * 2,
       scanT: Math.random() * 6,
       spotT: 0,
+      dashT: 0,
+      dashDirX: 1,
+      dashDirY: 0,
+      dashCd: 1.6,
     };
     // He comes in through the door: walk in first, then make himself known.
     if (door) {
@@ -1066,11 +1107,20 @@ export class Game {
     const r = this.room;
     if (r.cleared) return;
     const pending = r.pendingSpawns;
+    const release = (s: { kind: EnemyKind; x: number; y: number; dx: number; dy: number }) => {
+      this.spawnEnemy(s.kind, s.x, s.y, { x: s.dx, y: s.dy });
+      if (s.kind === 'ronin') {
+        // The contract made: he walks in, takes in the room, and names himself.
+        this.banner = { title: 'THE RONIN', sub: 'a blade, and a business', t: 2.4, max: 2.4 };
+        this.audio.boss();
+        this.camera.addShake(6);
+      }
+    };
     for (let i = pending.length - 1; i >= 0; i--) {
       const s = pending[i];
       s.t -= dt;
       if (s.t <= 0) {
-        this.spawnEnemy(s.kind, s.x, s.y, { x: s.dx, y: s.dy });
+        release(s);
         pending.splice(i, 1);
       }
     }
@@ -1285,8 +1335,15 @@ export class Game {
         // No eyes on you: he goes to where you were last seen or heard — not
         // through walls to wherever you happen to be right now.
         if (tgtD > 26) {
-          mvx = Math.cos(tgtA);
-          mvy = Math.sin(tgtA);
+          const step = this.nextWalkStep(e, tgtX, tgtY);
+          const a = angleTo(e.x, e.y, step.x, step.y);
+          mvx = Math.cos(a);
+          mvy = Math.sin(a);
+          if (tgtD > 240) {
+            e.wpT = Math.min(e.wpT, 0.6);
+            e.wpX = step.x;
+            e.wpY = step.y;
+          }
         }
       } else if (e.kind === 'rusher' || e.kind === 'brute') {
         if (dToP > want) {
@@ -1302,6 +1359,40 @@ export class Game {
         // He does not keep his distance. He comes in close, and he is fast.
         mvx = Math.cos(toP);
         mvy = Math.sin(toP);
+      } else if (e.kind === 'ronin') {
+        // The blade keeps its distance — then closes it in a heartbeat.
+        if (e.dashCd > 0) e.dashCd -= dt;
+        if (e.dashT > 0) {
+          // The dash itself: a straight, fast line of intent.
+          e.dashT -= dt;
+          mvx = e.dashDirX;
+          mvy = e.dashDirY;
+          if (Math.random() < 0.7) {
+            this.fx.smoke(e.x - e.dashDirX * 14, e.y - e.dashDirY * 14, 1, 'rgba(200,205,215,0.8)', -8);
+          }
+          this.decals?.scuff(e.x, e.y, Math.atan2(e.dashDirY, e.dashDirX));
+        } else if (e.dashCd <= 0 && sees && dToP < 470 && dToP > 90) {
+          // He plants his feet, and then he is simply there.
+          e.dashT = 0.24;
+          e.dashCd = 2.3 + Math.random();
+          e.dashDirX = Math.cos(toP);
+          e.dashDirY = Math.sin(toP);
+          e.face = toP;
+          this.audio.dash();
+          this.fx.ring(e.x, e.y, 26, 'rgba(223,232,246,0.85)', 0.22);
+          mvx = 0;
+          mvy = 0;
+        } else if (dToP > want * 1.15) {
+          mvx = Math.cos(toP);
+          mvy = Math.sin(toP);
+        } else if (e.dashCd <= 1.2 && dToP < 240 && sees) {
+          // Too close for the draw-cut: slide along his edge instead.
+          mvx = Math.cos(toP + Math.PI / 2) * e.strafe;
+          mvy = Math.sin(toP + Math.PI / 2) * e.strafe;
+          if (Math.random() < dt * 0.8) e.strafe *= -1;
+        } else if (Math.random() < dt * 0.5) {
+          e.strafe *= -1;
+        }
       } else if (e.kind === 'winston') {
         // The manager stays back, behind his gold.
         const radial = dToP > want * 1.25 ? 1 : dToP < want * 0.7 ? -1 : 0;
@@ -1339,9 +1430,11 @@ export class Game {
       // ear alone — no sight needed, just a sound and the reach of his arm.
       const soundAim = this.soundDir(e);
       const canAttack =
-        e.weapon !== 'none'
-          ? e.cd <= 0 && dToP < want * 1.9 && dToP > want * 0.45 && this.hasLOS(e, p.x, p.y)
-          : soundAim !== null && dToP < e.preferred * 1.6;
+        e.kind === 'ronin'
+          ? e.cd <= 0 && dToP < Math.max(e.preferred * 1.8, 150) && this.hasLOS(e, p.x, p.y)
+          : e.weapon !== 'none'
+            ? e.cd <= 0 && dToP < want * 1.9 && dToP > want * 0.45 && this.hasLOS(e, p.x, p.y)
+            : soundAim !== null && dToP < e.preferred * 1.6;
       if (canAttack) {
         e.state = 'telegraph';
         e.t = def.tell;
@@ -1378,7 +1471,9 @@ export class Game {
       // You slipped away. He goes to where he last saw you, then looks around.
       const dls = Math.hypot(e.lastSeenX - e.x, e.lastSeenY - e.y);
       if (dls > 34) {
-        const a = angleTo(e.x, e.y, e.lastSeenX, e.lastSeenY);
+        // Around the walls, not into them: the route to where you were.
+        const step = this.nextWalkStep(e, e.lastSeenX, e.lastSeenY);
+        const a = angleTo(e.x, e.y, step.x, step.y);
         mvx = Math.cos(a);
         mvy = Math.sin(a);
         e.aim = approachAngle(e.aim, a, 6 * dt);
@@ -1460,8 +1555,9 @@ export class Game {
     const p = this.player;
     const d = Math.hypot(p.x - e.x, p.y - e.y);
     if (d > e.seeRange) return false;
+    // Close enough to feel, even with a wall between.
+    if (d < 80) return true;
     if (!this.hasLOS(e, p.x, p.y)) return false;
-    if (d < 72) return true;
     return Math.abs(angDiff(e.face, angleTo(e.x, e.y, p.x, p.y))) < e.fov;
   }
   private hasLOS(e: Enemy, tx: number, ty: number): boolean {
@@ -1469,24 +1565,65 @@ export class Game {
     const d = Math.hypot(tx - e.x, ty - e.y);
     return rayHitProp(e.x, e.y, Math.cos(a), Math.sin(a), d, this.room.props) === null;
   }
+  /** Anything a body would bump into — the search walks the plan, not the ghosts. */
+  private blocksWalk(p: Prop): boolean {
+    return p.solid && p.kind !== 'sign' && p.kind !== 'mirror';
+  }
+  /** A straight, walkable line between two points — walls block it, air does not. */
+  private walkable(x0: number, y0: number, x1: number, y1: number): boolean {
+    const a = angleTo(x0, y0, x1, y1);
+    const d = Math.hypot(x1 - x0, y1 - y0);
+    return rayHitProp(x0, y0, Math.cos(a), Math.sin(a), d, this.room.props, this.blocksWalk) === null;
+  }
 
-  /** A wander target for an enemy who has not seen you — clear of the walls. */
+  /**
+   * A wander target for an enemy who has not seen you — clear of the walls,
+   * and on a walkable route to him. Nobody plans to walk into a wall and
+   * find out the hard way.
+   */
   private pickWaypoint(e: Enemy) {
     const r = this.room;
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 18; i++) {
       const x = 130 + Math.random() * (r.w - 260);
       const y = 130 + Math.random() * (r.h - 260);
       const at = propAt(x, y, r.props);
-      if (!at || !at.solid) {
-        e.wpX = x;
-        e.wpY = y;
-        e.wpT = 2.5 + Math.random() * 4;
-        return;
-      }
+      if (at && at.solid) continue;
+      if (!this.walkable(e.x, e.y, x, y)) continue;
+      e.wpX = x;
+      e.wpY = y;
+      e.wpT = 2.5 + Math.random() * 4;
+      return;
     }
     e.wpX = e.x;
     e.wpY = e.y;
     e.wpT = 2;
+  }
+
+  /**
+   * The search walk: a straight line toward where you were last seen, but if
+   * a wall is in the way he follows it around — waypoint to waypoint — instead
+   * of pressing his face into it. Up to three hops.
+   */
+  private nextWalkStep(e: Enemy, tx: number, ty: number): { x: number; y: number } {
+    if (this.walkable(e.x, e.y, tx, ty)) return { x: tx, y: ty };
+    const a = angleTo(e.x, e.y, tx, ty);
+    const d = Math.hypot(tx - e.x, ty - e.y);
+    // Fan out from the blocked bearing until one of them is a clean route.
+    const tries = [0.4, -0.4, 0.8, -0.8, 1.3, -1.3];
+    for (const t of tries) {
+      const a2 = a + t;
+      const x2 = clamp(e.x + Math.cos(a2) * d, 90, this.room.w - 90);
+      const y2 = clamp(e.y + Math.sin(a2) * d, 90, this.room.h - 90);
+      if (this.walkable(e.x, e.y, x2, y2)) return { x: x2, y: y2 };
+      // And if even the detour is blocked, take half a step around it.
+      const hx = clamp(e.x + Math.cos(a2) * 170, 90, this.room.w - 90);
+      const hy = clamp(e.y + Math.sin(a2) * 170, 90, this.room.h - 90);
+      if (this.walkable(e.x, e.y, hx, hy)) {
+        const a3 = angleTo(hx, hy, tx, ty);
+        return { x: clamp(hx + Math.cos(a3) * 60, 90, this.room.w - 90), y: clamp(hy + Math.sin(a3) * 60, 90, this.room.h - 90) };
+      }
+    }
+    return { x: tx, y: ty };
   }
 
   private enemyFire(e: Enemy) {
@@ -1542,6 +1679,17 @@ export class Game {
         this.fx.sparks(e.x + Math.cos(a0) * e.r * 1.8, e.y + Math.sin(a0) * e.r * 1.8, a0, 5, '#e8b54a');
         break;
       }
+      case 'ronin': {
+        // The draw-cut. One long line of steel, faster than the eye agrees with.
+        const a = angleTo(e.x, e.y, p.x, p.y);
+        e.aim = a;
+        e.face = a;
+        mk(a, 1250, e.damage, 'sword', 5.5, 0.3);
+        this.audio.melee();
+        this.fx.sparks(e.x + Math.cos(a) * e.r * 1.8, e.y + Math.sin(a) * e.r * 1.8, a, 10, '#dfe8f6', 1.2);
+        this.camera.addShake(2.5);
+        break;
+      }
       default:
         mk(a0 + (Math.random() - 0.5) * 0.08, 900, e.damage, 'enemy', 3, 0.85);
         this.audio.shot('enemy');
@@ -1567,10 +1715,10 @@ export class Game {
     this.fx.ring(e.x, e.y, 30, 'rgba(223,230,242,0.9)', 0.22);
   }
 
-  private damageEnemy(e: Enemy, dmg: number, dir: number, melee = false) {
+  private damageEnemy(e: Enemy, dmg: number, dir: number, melee = false, pierceShield = false) {
     if (!e.alive) return;
     let d = dmg;
-    if (e.kind === 'shield') {
+    if (e.kind === 'shield' && !pierceShield) {
       // Frontal plate: only hurt him from the side or behind.
       const facing = angleTo(e.x, e.y, this.player.x, this.player.y);
       let diff = Math.abs(((dir - facing + Math.PI) % TAU) - Math.PI);
@@ -1648,6 +1796,11 @@ export class Game {
     // Drops. The men leave their guns; the heavy ones leave fitted ones.
     if (Math.random() < (e.isBoss ? 1 : 0.34)) this.dropPickup(e.x, e.y, 'ammo');
     if (Math.random() < (e.isBoss ? 1 : 0.07)) this.dropPickup(e.x, e.y, 'health');
+    if (e.kind === 'ronin') {
+      // The blade is his whole business. It goes down with him, and it goes.
+      this.dropPickup(e.x, e.y, 'katana');
+      if (Math.random() < 0.6) this.dropPickup(e.x + 30, e.y + 10, 'health');
+    }
     const gunChance = e.isBoss ? 1 : e.kind === 'rusher' ? 0.04 : 0.16;
     if (Math.random() < gunChance) {
       const gun = dropGunFor(e.kind, this.roomIndex, Math.random);
@@ -1701,7 +1854,7 @@ export class Game {
       k.vy = damp(k.vy, 0, 3, dt);
       k.x += k.vx * dt;
       k.y += k.vy * dt;
-      if (k.kind === 'weapon') {
+      if (k.kind === 'weapon' || k.kind === 'katana') {
         if (d < 64 && d < armedD) {
           armedD = d;
           this.armedGun = k;
@@ -1735,6 +1888,15 @@ export class Game {
         this.fx.text(p.x, p.y - 34, '+SUIT', '#ff8f8f', 15);
         this.audio.coin();
         break;
+      case 'katana': {
+        // The whip is retired. In its place: a blade that answers to a hand.
+        p.katana = true;
+        this.fx.text(p.x, p.y - 40, 'KATANA', '#dfe8f6', 17);
+        this.fx.text(p.x, p.y - 62, 'the whip is retired', '#c9c6bd', 12);
+        this.score += 200;
+        this.audio.ui(true);
+        break;
+      }
       case 'weapon': {
         const id = k.weaponId ?? WEAPON_POOL[Math.floor(Math.random() * WEAPON_POOL.length)];
         const ws = makeWeapon(id, 0.7, k.mods ?? []);
@@ -1745,14 +1907,23 @@ export class Game {
           p.weapons.push(ws);
           p.slot = p.weapons.length - 1;
         } else {
-          // Put the old gun down where you were standing — unless it is the
-          // same gun unfitted, in which case just take the better one.
-          const sameGun = dropped && dropped.def.id === id && !dropped.mods.length;
+          // Swap, never a vanish: the old gun lands where he was standing,
+          // with its magazine still in it, and stays there for whoever wants it.
           p.weapons[p.slot] = ws;
+          const sameGun = dropped && dropped.def.id === id && !dropped.mods.length;
           if (sameGun) {
-            // A swap, not a find: the old gun goes nowhere.
+            // A like-for-like swap: the spare magazine goes back in the box.
           } else if (dropped) {
-            this.dropPickup(p.x + 26, p.y + 20, 'weapon', undefined, dropped.def.id, dropped.mods);
+            const a = Math.random() * TAU;
+            this.pickups.push({
+              kind: 'weapon',
+              x: p.x + Math.cos(a) * 24, y: p.y + Math.sin(a) * 24,
+              vx: Math.cos(a) * 90, vy: Math.sin(a) * 90,
+              t: 0,
+              weaponId: dropped.def.id,
+              mods: dropped.mods,
+              value: 150,
+            });
           }
         }
         this.fx.text(p.x, p.y - 40, WEAPONS[id].name, '#f2d98a', 16);
@@ -2072,8 +2243,13 @@ export class Game {
     const ctx = this.ctx;
     const r = this.room;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#06070b';
-    ctx.fillRect(0, 0, this.vw, this.vh);
+    // THE JOB shows the 3D world through the clear canvas; everything else
+    // gets the night-black backdrop.
+    ctx.clearRect(0, 0, this.vw, this.vh);
+    if (this.state !== 'snipe') {
+      ctx.fillStyle = '#06070b';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+    }
 
     // THE JOB draws its own world, its own HUD, and all.
     if (this.state === 'snipe' && this.snipe) {
@@ -2082,7 +2258,6 @@ export class Game {
     }
 
     this.glows.length = 0;
-    const extraLights: { x: number; y: number; r: number; i: number }[] = [];
     ctx.save();
     this.camera.apply(ctx, this.dpr);
 
@@ -2094,7 +2269,6 @@ export class Game {
     const sh = clamp(view.h + 2, 1, r.h - sy);
     if (r.floorCanvas) ctx.drawImage(r.floorCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
     if (this.decals && this.decals.painted) ctx.drawImage(this.decals.canvas, sx, sy, sw, sh, sx, sy, sw, sh);
-    this.lighting.setView(sx, sy, sw, sh);
 
     this.drawSpawnTelegraphs(ctx);
 
@@ -2111,11 +2285,9 @@ export class Game {
           drawProp(ctx, p, r.biome, time);
           if (p.kind === 'chandelier' && !p.dead) {
             this.glows.push({ x: p.x, y: p.y - p.height, r: 240, color: r.biome.lightColor, a: 0.5 });
-            extraLights.push({ x: p.x, y: p.y - p.height * 0.4, r: 260, i: 0.9 });
           }
           if (p.kind === 'sign') {
             this.glows.push({ x: p.x, y: p.y - p.height, r: 190, color: r.biome.accent, a: 0.55 });
-            extraLights.push({ x: p.x, y: p.y - p.height * 0.5, r: 220, i: 0.85 });
           }
         },
       });
@@ -2165,6 +2337,7 @@ export class Game {
           suppressed: ws.mods.some((m) => attachmentById(m)?.id === 'supp'),
           rim: '#ffe6b8',
           crouch: cr,
+          katana: p.katana,
         });
         if (p.iFrames > 0 && p.alive) {
           ctx.save();
@@ -2186,26 +2359,14 @@ export class Game {
     this.drawBullets(ctx);
     this.fx.draw(ctx);
 
-    // Lighting + bloom.
-    const ambient = this.state === 'title' ? r.biome.ambient + 0.1 : r.biome.ambient;
-    this.lighting.begin(ambient, r.biome.id === 'osaka' ? '#0a0612' : '#0a0c14');
-    // Cull lights to the visible slice, cap the count — fill rate is the budget.
+    // X-ray: whatever stands between you and the player, or between you and
+    // an enemy, is dimmed so the silhouette behind it still reads.
+    this.drawXray(ctx);
+
+    // Bloom.
     const vis = this.camera.visibleRect(0);
     const inView = (x: number, y: number, rad: number) =>
       x + rad > vis.x && x - rad < vis.x + vis.w && y + rad > vis.y && y - rad < vis.y + vis.h;
-    this.lighting.add(this.player.x, this.player.y, 250, 0.5);
-    let budget = 14;
-    for (const g of this.glows) {
-      if (budget-- <= 0) break;
-      if (!inView(g.x, g.y, g.r)) continue;
-      this.lighting.add(g.x, g.y, g.r * 0.8, g.a);
-    }
-    for (const l of extraLights) {
-      if (budget-- <= 0) break;
-      if (!inView(l.x, l.y, l.r)) continue;
-      this.lighting.add(l.x, l.y, l.r, l.i);
-    }
-    this.lighting.composite(ctx);
     let glowBudget = 16;
     for (const g of this.glows) {
       if (glowBudget-- <= 0) break;
@@ -2216,6 +2377,7 @@ export class Game {
     ctx.restore();
 
     this.drawScreenFx(ctx);
+    this.drawExitArrow(ctx, performance.now() / 1000);
     this.drawHud(ctx);
     this.drawOverlays(ctx);
   }
@@ -2240,16 +2402,100 @@ export class Game {
     }
   }
 
+  /**
+   * X-ray sight. Walls and tall furniture stand between you and the player,
+   * or between you and a live enemy: draw the blocking piece again, dimmed,
+   * so the man behind it is still there. The one that hides YOU reads the
+   * strongest — that is the one you need to see through.
+   */
+  private drawXray(ctx: CanvasRenderingContext2D) {
+    const p = this.player;
+    const time = performance.now() / 1000;
+    const targets: { x: number; y: number; str: number }[] = [
+      { x: p.x, y: p.y, str: p.alive ? 1 : 0.5 },
+    ];
+    for (const e of this.enemies) {
+      if (e.alive) targets.push({ x: e.x, y: e.y, str: 0.75 });
+    }
+    const seen = new Set<Prop>();
+    for (const t of targets) {
+      const a = angleTo(p.x, p.y, t.x, t.y);
+      const d = Math.hypot(t.x - p.x, t.y - p.y);
+      if (d < 40) continue;
+      const hit = rayHitProp(p.x, p.y, Math.cos(a), Math.sin(a), d, this.room.props, (pr) => pr.solid);
+      if (!hit || seen.has(hit.prop)) continue;
+      seen.add(hit.prop);
+      ctx.save();
+      ctx.globalAlpha = t === targets[0] ? 0.55 : 0.4;
+      drawProp(ctx, hit.prop, this.room.biome, time);
+      // A whisper of the silhouette inside it — a ghost outline where he stands.
+      ctx.globalAlpha = 0.2 * t.str;
+      ctx.fillStyle = t === targets[0] ? '#f2d98a' : '#cfe0ff';
+      ctx.beginPath();
+      ctx.ellipse(t.x, t.y - t.str * 14, 7 * t.str + 4, 10 * t.str + 5, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * The way out, once the room is quiet: an arrow that orbits the player and
+   * always points at the door. It lives in screen space, so it is the same
+   * size and the same speed wherever you walk.
+   */
+  private drawExitArrow(ctx: CanvasRenderingContext2D, time: number) {
+    if (this.exitAngle === null || this.state !== 'playing') return;
+    const p = this.player;
+    const cam = this.camera;
+    // The player's screen position — worldToScreen includes shake, so the
+    // arrow rides exactly on top of him.
+    const s = cam.worldToScreen(p.x, p.y);
+    const px = s.x;
+    const py = s.y;
+    // Direction to the exit in screen space — the camera never rotates, so
+    // the world angle IS the screen angle.
+    const a = this.exitAngle;
+    const pulse = 0.5 + Math.sin(time * 3.4) * 0.5;
+    const R = 54;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(a);
+    // A soft trail of dots behind the arrow — the orbit it came from.
+    for (let i = 1; i <= 3; i++) {
+      ctx.globalAlpha = 0.08 * (4 - i);
+      ctx.fillStyle = '#f2d98a';
+      ctx.beginPath();
+      ctx.arc(-R + i * 9, 0, 2.4, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // The arrow itself, pointing out at the door, breathing.
+    const lunge = pulse * 5;
+    ctx.translate(R + lunge, 0);
+    ctx.fillStyle = `rgba(242,217,138,${0.75 + pulse * 0.25})`;
+    ctx.beginPath();
+    ctx.moveTo(11, 0);
+    ctx.lineTo(-5, -7.5);
+    ctx.lineTo(-1.5, 0);
+    ctx.lineTo(-5, 7.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20,18,12,0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawPickup(ctx: CanvasRenderingContext2D, k: Pickup, time: number) {
     const bob = Math.sin(time * 4 + k.x) * 2;
-    const find = k.kind === 'weapon' || k.kind === 'mod' || k.kind === 'gear';
+    const find = k.kind === 'weapon' || k.kind === 'mod' || k.kind === 'gear' || k.kind === 'katana';
     ctx.save();
     ctx.translate(k.x, k.y + bob);
     drawShadow(ctx, 0, 4, find ? 11 : 7, 0.25);
     if (find) {
       // Anything worth walking over gets a slow pulse of light.
       const pulse = 0.5 + Math.sin(time * 3 + k.x) * 0.5;
-      const col = k.kind === 'mod' ? '#8fd6e6' : '#e8b54a';
+      const col = k.kind === 'mod' ? '#8fd6e6' : k.kind === 'katana' ? '#dfe8f6' : '#e8b54a';
       this.glows.push({ x: k.x, y: k.y, r: 52 + pulse * 16, color: col, a: 0.22 + pulse * 0.12 });
       ctx.save();
       ctx.globalAlpha = 0.25 + pulse * 0.25;
@@ -2319,6 +2565,40 @@ export class Game {
           });
         }
       }
+    } else if (k.kind === 'katana') {
+      // The blade on the floor: a long line of steel with a wrapped hilt,
+      // glinting as it turns.
+      ctx.save();
+      ctx.rotate(-0.6 + Math.sin(time * 0.8) * 0.06);
+      ctx.scale(1.35, 1.35);
+      ctx.strokeStyle = '#e8eef8';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-16, 0);
+      ctx.lineTo(15, 0);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-14, -0.9);
+      ctx.lineTo(14, -0.9);
+      ctx.stroke();
+      ctx.strokeStyle = '#23252e';
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      ctx.moveTo(-16, 0);
+      ctx.lineTo(-26, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#c9a24a';
+      ctx.beginPath();
+      ctx.ellipse(-15.5, 0, 1.8, 3.4, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      const z = this.camera.zoom || 1;
+      const armed = Math.hypot(this.player.x - k.x, this.player.y - k.y) < 64;
+      this.text(ctx, armed ? '[G]  KATANA' : 'KATANA', 0, -26 / z - bob, {
+        size: (armed ? 12 : 10) / z, color: '#dfe8f6', align: 'center', spacing: `${1.5 / z}px`, alpha: armed ? 1 : 0.85,
+      });
     } else if (k.kind === 'mod') {
       // A parts box: an open crate with something machined in it.
       ctx.fillStyle = '#3b2f26';
@@ -2556,6 +2836,84 @@ export class Game {
       roundRect(ctx, e.r * 0.95, -e.r * 1.0, 2.4, e.r * 2, 2);
       ctx.fill();
       ctx.restore();
+    }
+
+    if (e.kind === 'ronin' && e.alive) {
+      // The blade: sheathed on his back at rest; drawn and levelled when the
+      // windup starts; a white arc as the cut lands.
+      const cut = e.state === 'telegraph' ? e.laser : 0;
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      if (e.dashT > 0 || cut > 0) {
+        ctx.rotate(e.aim);
+        const bladeA = cut > 0 ? -0.5 + cut * 1.1 : 0;
+        ctx.rotate(bladeA);
+        // steel
+        ctx.strokeStyle = '#e8eef8';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(e.r * 0.5, 0);
+        ctx.lineTo(e.r * 2.4, 0);
+        ctx.stroke();
+        // the glint
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(e.r * 0.7, -1.1);
+        ctx.lineTo(e.r * 2.3, -1.1);
+        ctx.stroke();
+        // hilt
+        ctx.strokeStyle = '#23252e';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(e.r * 0.5, 0);
+        ctx.lineTo(e.r * 0.05, 0);
+        ctx.stroke();
+        ctx.fillStyle = '#c9a24a';
+        ctx.beginPath();
+        ctx.ellipse(e.r * 0.3, 0, 2.6, 4, 0, 0, TAU);
+        ctx.fill();
+        if (cut > 0.75) {
+          // the arc of the cut, mid-swing
+          ctx.globalAlpha = (cut - 0.75) * 4;
+          ctx.strokeStyle = 'rgba(232,238,248,0.9)';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, e.r * 2.6, -0.6, 0.5);
+          ctx.stroke();
+        }
+      } else {
+        // sheathed: riding his back, handle over the shoulder
+        ctx.rotate(e.face);
+        ctx.strokeStyle = '#23252e';
+        ctx.lineWidth = 3.6;
+        ctx.beginPath();
+        ctx.moveTo(-e.r * 0.5, e.r * 0.9);
+        ctx.lineTo(-e.r * 1.5, e.r * 1.25);
+        ctx.stroke();
+        ctx.strokeStyle = '#3a3f4d';
+        ctx.lineWidth = 4.6;
+        ctx.beginPath();
+        ctx.moveTo(-e.r * 0.5, e.r * 0.9);
+        ctx.lineTo(e.r * 0.7, e.r * 0.5);
+        ctx.stroke();
+        ctx.fillStyle = '#c9a24a';
+        ctx.beginPath();
+        ctx.ellipse(-e.r * 0.5, e.r * 0.9, 2.2, 3.6, 0, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+      // A dash tell: the white ring that says he is about to be somewhere else.
+      if (e.dashCd > 0 && e.dashCd < 0.5 && e.dashT <= 0 && this.state === 'playing') {
+        ctx.save();
+        ctx.globalAlpha = 0.4;
+        ctx.strokeStyle = '#dfe8f6';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r * 1.9, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     if (e.isBoss && e.alive) {
@@ -2821,6 +3179,26 @@ export class Game {
     }
     this.text(ctx, 'MARKER', ox + 8 + Math.max(1, this.markers) * 20, by + 36, { size: 11, color: '#9aa0ad', spacing: '2px' });
 
+    // The blade, if he is carrying one.
+    if (p.katana) {
+      ctx.save();
+      ctx.translate(ox + 10, by + 62);
+      ctx.strokeStyle = '#dfe8f6';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 6);
+      ctx.lineTo(14, -8);
+      ctx.stroke();
+      ctx.strokeStyle = '#23252e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-2, 8);
+      ctx.lineTo(2, 4);
+      ctx.stroke();
+      ctx.restore();
+      this.text(ctx, 'KATANA', ox + 32, by + 66, { size: 11, color: '#dfe8f6', spacing: '2px' });
+    }
+
     // dash + focus meters
     const dashK = clamp(1 - p.dashCd / (1.15 * this.mods.dashCd), 0, 1);
     ctx.save();
@@ -2986,7 +3364,8 @@ export class Game {
     const w = Math.min(360, Math.max(230, this.vw - 56));
     const h = 48;
     const x = this.vw / 2 - w / 2;
-    const y = this.vh * 0.44;
+    // Below the DIFFICULTY line, so the control guide has room to breathe.
+    const y = this.vh * 0.575;
     return [{ x, y, w, h }, { x, y: y + h + 16, w, h }];
   }
 
@@ -3030,10 +3409,10 @@ export class Game {
     });
 
     const diff = DIFFS[this.diffIndex];
-    this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, this.vh * 0.66, { size: 13, color: '#f2d98a', align: 'center', spacing: '3px' });
+    this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, this.vh * 0.52, { size: 13, color: '#f2d98a', align: 'center', spacing: '3px' });
 
     const pulse = 0.55 + Math.sin(t * 3) * 0.35;
-    this.text(ctx, 'CLICK A BUTTON  ·  ENTER STARTS THE SELECTED ONE', cx, this.vh * 0.72, { size: 13, color: '#f4f2ea', align: 'center', spacing: '3px', alpha: pulse });
+    this.text(ctx, 'CLICK A BUTTON  ·  ENTER STARTS THE SELECTED ONE', cx, this.vh * 0.755, { size: 13, color: '#f4f2ea', align: 'center', spacing: '3px', alpha: pulse });
 
     const lines: [string, string][] = [
       ['MOVE', 'W A S D'],
@@ -3049,12 +3428,12 @@ export class Game {
       ['THE JOB (3D)', 'J'],
       ['PAUSE', 'ESC'],
     ];
-    const y0 = this.vh * 0.78;
+    const y0 = this.vh * 0.81;
     lines.forEach(([k, v], i) => {
-      const col = i % 2 === 0 ? cx - 330 : cx + 40;
-      const row = Math.floor(i / 2) * 22;
-      this.text(ctx, k, col, y0 + row, { size: 11, color: '#9aa0ad', spacing: '1px' });
-      this.text(ctx, v, col + 210, y0 + row, { size: 11, color: '#e8e6df', spacing: '1px' });
+      const col = i % 3 === 0 ? cx - 380 : i % 3 === 1 ? cx - 60 : cx + 250;
+      const row = Math.floor(i / 3) * 20;
+      this.text(ctx, k, col, y0 + row, { size: 10, color: '#9aa0ad', spacing: '1px' });
+      this.text(ctx, v, col + 150, y0 + row, { size: 10, color: '#e8e6df', spacing: '1px' });
     });
 
     this.text(ctx, `BEST ${this.best}   ·   SEED ${this.seedText}`, cx, this.vh * 0.96, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });

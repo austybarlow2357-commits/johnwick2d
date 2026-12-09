@@ -55,7 +55,7 @@ export interface Prop {
   tint: string;
 }
 
-export type EnemyKind = 'rusher' | 'flanker' | 'gunner' | 'shotgunner' | 'shield' | 'sniper' | 'brute' | 'boss' | 'kane' | 'winston';
+export type EnemyKind = 'rusher' | 'flanker' | 'gunner' | 'shotgunner' | 'shield' | 'sniper' | 'brute' | 'boss' | 'kane' | 'winston' | 'ronin';
 
 export interface Enemy {
   id: number;
@@ -121,6 +121,11 @@ export interface Enemy {
   noiseY: number;
   /** Which way he spins on the spot while looking around. */
   scanDir: number;
+  /** The ronin's iai dash: windup is the telegraph, this is the lunge itself. */
+  dashT: number;
+  dashDirX: number;
+  dashDirY: number;
+  dashCd: number;
 }
 
 export interface Bullet {
@@ -142,7 +147,7 @@ export interface Bullet {
   spin?: number;
 }
 
-export type PickupKind = 'ammo' | 'health' | 'weapon' | 'mod' | 'gear';
+export type PickupKind = 'ammo' | 'health' | 'weapon' | 'mod' | 'gear' | 'katana';
 
 export interface Pickup {
   kind: PickupKind;
@@ -344,6 +349,8 @@ export interface PlayerState {
   /** Crouched: slower, and quiet enough that nobody hears the footsteps. */
   crouch: boolean;
   crouchT: number;
+  /** Carrying the katana: the whip becomes a blade, and it rides his back. */
+  katana: boolean;
   /** How loud he is being, for the ears of the room. */
   moveNoise: number;
   /** The Cleaner's mop put you in the air, heading for a wall. */

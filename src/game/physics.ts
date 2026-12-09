@@ -39,10 +39,12 @@ export function clampToRoom(x: number, y: number, r: number, w: number, h: numbe
 /** Does a segment from (x,y) along (dx,dy) for `len` hit a solid prop? */
 export function rayHitProp(
   x: number, y: number, dx: number, dy: number, len: number, props: Prop[],
+  /** What is allowed to interrupt. Walls block sight and bullets. */
+  blockers: (p: Prop) => boolean = (p) => p.blocksBullets,
 ): { prop: Prop; t: number } | null {
   let best: { prop: Prop; t: number } | null = null;
   for (const p of props) {
-    if (p.dead || !p.blocksBullets) continue;
+    if (p.dead || !blockers(p)) continue;
     // Slab test against the prop's AABB.
     const minX = p.x - p.w / 2;
     const maxX = p.x + p.w / 2;

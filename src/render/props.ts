@@ -248,8 +248,13 @@ function drawFloorDoor(
  * veining, grout, edge wainscot and door thresholds. Painted at world scale so
  * the camera can zoom it without re-baking.
  */
+/**
+ * The floor plate. `paint` is the house's own surface treatment — tilework,
+ * veining, grain. On a rooftop there is no perimeter wall: the edge is a
+ * knee-high ledge, and the sky is the ceiling.
+ */
 export function makeFloorCanvas(
-  biome: Biome, w: number, h: number, seed: number, doors: { x: number; y: number }[],
+  biome: Biome, w: number, h: number, seed: number, doors: { x: number; y: number }[], outdoor = false,
 ): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = Math.ceil(w);
@@ -259,6 +264,11 @@ export function makeFloorCanvas(
 
   ctx.fillStyle = biome.floorA;
   ctx.fillRect(0, 0, w, h);
+
+  if (outdoor) {
+    drawRooftopSurface(ctx, w, h, rng, doors);
+    return c;
+  }
 
   // Tile grid with per-tile tint variation.
   const tile = biome.id === 'berlin' ? 96 : 128;
@@ -362,6 +372,78 @@ export function makeFloorCanvas(
 // ---------------------------------------------------------------------------
 // props
 // ---------------------------------------------------------------------------
+
+/** A rooftop: poured concrete slabs, vents of the building below, and a ledge. */
+function drawRooftopSurface(
+  ctx: CanvasRenderingContext2D, w: number, h: number,
+  rng: RNG, doors: { x: number; y: number }[],
+) {
+  // Concrete slabs.
+  const slab = 168;
+  const cols = Math.ceil(w / slab);
+  const rows = Math.ceil(h / slab);
+  for (let ty = 0; ty < rows; ty++) {
+    for (let tx = 0; tx < cols; tx++) {
+      ctx.fillStyle = (tx + ty) % 2 === 0 ? '#63656c' : '#5d5f66';
+      ctx.fillRect(tx * slab, ty * slab, slab, slab);
+      ctx.fillStyle = rng.chance(0.5) ? '#000' : '#fff';
+      ctx.globalAlpha = 0.04;
+      ctx.fillRect(tx * slab, ty * slab, slab, slab);
+      ctx.globalAlpha = 1;
+    }
+  }
+  // Expansion joints.
+  ctx.strokeStyle = '#4c4e54';
+  ctx.lineWidth = 3;
+  ctx.globalAlpha = 0.8;
+  for (let tx = 0; tx <= cols; tx++) {
+    ctx.beginPath();
+    ctx.moveTo(tx * slab, 0);
+    ctx.lineTo(tx * slab, h);
+    ctx.stroke();
+  }
+  for (let ty = 0; ty <= rows; ty++) {
+    ctx.beginPath();
+    ctx.moveTo(0, ty * slab);
+    ctx.lineTo(w, ty * slab);
+    ctx.stroke();
+  }
+  // Weathering: stains and patches, the way rain leaves them.
+  for (let i = 0; i < 42; i++) {
+    ctx.fillStyle = rng.chance(0.6) ? '#000' : '#fff';
+    ctx.globalAlpha = rng.range(0.03, 0.09);
+    ctx.beginPath();
+    ctx.ellipse(rng.range(0, w), rng.range(0, h), rng.range(24, 120), rng.range(18, 80), rng.range(0, 3.1), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // The ledge: a knee-high parapet all the way around, with a capstone line.
+  const ledge = 30;
+  ctx.fillStyle = '#75777e';
+  ctx.fillRect(0, 0, w, ledge);
+  ctx.fillRect(0, h - ledge, w, ledge);
+  ctx.fillRect(0, 0, ledge, h);
+  ctx.fillRect(w - ledge, 0, ledge, h);
+  ctx.strokeStyle = '#8b8d95';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(ledge - 2, ledge - 2, w - ledge * 2 + 4, h - ledge * 2 + 4);
+  ctx.strokeStyle = '#43454b';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, w - 6, h - 6);
+
+  // Door thresholds, same as everywhere else.
+  for (const d of doors) {
+    drawFloorDoor(ctx, d.x, d.y, { wall: '#75777e' } as Biome, h);
+  }
+
+  // A little haze at the edges — the drop.
+  const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.7);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(10,12,22,0.42)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+}
 
 export function propShadow(ctx: CanvasRenderingContext2D, p: Prop) {
   if (p.dead && (p.kind === 'chandelier' || p.kind === 'plant')) return;

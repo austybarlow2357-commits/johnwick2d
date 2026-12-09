@@ -1,32 +1,32 @@
 /**
- * THE JOB — a 3D diorama of the Continental, seen from the street.
+ * THE JOB — the run, rebuilt in three.js.
  *
- * The tower is drawn as a cutaway dollhouse: a grid of rooms in one-point
- * perspective, every room a lit box you can see into. You are the tracker,
- * outside, with a rifle. Daisy is inside, doing what corgis do. Enemies come
- * in through the doors and the stairwells; you put them down through the
- * windows while she works the floors.
+ * Not a tower invented for the occasion: the actual rooms of the run you
+ * just played, laid side by side in one long cutaway, each one a real box
+ * built from its real props and its real furniture. You are outside, on the
+ * street, with a rifle and the whole facade in one glance. Daisy is inside,
+ * doing what corgis do. The hosts come in through the doors; you put them
+ * down through the open fronts while she works the rooms.
  *
- * Everything here is screen-space: no world camera, no room physics. The
- * projection is cheap (front rect lerped toward a vanishing point) and reads
- * as 3D without a depth buffer.
+ * The camera is a fixed, slightly drifting perspective. Everything else —
+ * enemies, daisy, tracers, blood — is cheap geometry and 2D sprites.
  */
 
-import { TAU, clamp, damp, lerp } from '../core/math.js';
+import * as THREE from 'three';
+import { TAU, clamp, damp } from '../core/math.js';
 import type { Input } from '../core/input.js';
 import type { Audio } from '../core/audio.js';
-import { drawCorgi, drawCorpse, drawHumanoid } from '../render/characters.js';
+import type { Room } from './types.js';
 import { BIOMES, ENEMIES } from '../data/palette.js';
-import type { EnemyKind, Suit } from './types.js';
+import type { Biome, EnemyKind, Prop, Suit } from './types.js';
+import { drawCorgi, drawHumanoid } from '../render/characters.js';
 
 export type SnipeResult = 'title' | 'retry';
 
 interface SEnemy {
   id: number;
   kind: EnemyKind;
-  col: number;
-  floor: number;
-  /** Position inside the room: u across (0..1), d deep (0 = front glass, 1 = back wall). */
+  room: number;
   u: number;
   d: number;
   tu: number;
@@ -44,62 +44,53 @@ interface SEnemy {
   suit: Suit;
   weapon: 'pistol' | 'shotgun' | 'rifle' | 'none';
   walkPhase: number;
-  /** Screen-space cache for hit testing and tracers. */
-  sx: number;
-  sy: number;
-  cx: number;
-  cy: number;
-  cr: number;
-  /** True while they are looking straight out at you. */
+  /** World position, updated every frame for hit tests and tracers. */
+  wx: number;
+  wy: number;
+  wz: number;
   aware: boolean;
+  nextRoom?: number;
+  body?: THREE.Group;
+  ghost?: THREE.Group;
+  sprite?: THREE.Sprite;
 }
 
-interface Scar {
-  col: number;
-  floor: number;
-  u: number;
-  t: number;
+interface RoomView {
+  group: THREE.Group;
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  /** Doors on the side walls, in world z. */
+  doors: number[];
+  lights: THREE.PointLight[];
+  lightPhases: number[];
 }
 
 interface Tracer {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
+  a: THREE.Vector3;
+  b: THREE.Vector3;
   t: number;
   max: number;
   color: string;
   width: number;
+  mesh?: THREE.Mesh;
 }
 
-interface Bit {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  t: number;
-  max: number;
-  size: number;
-  color: string;
-  grav: number;
-}
+const COLS = 3;
 
-interface FloatText {
-  x: number;
-  y: number;
-  t: number;
-  max: number;
-  str: string;
-  color: string;
-  size: number;
+/** The game's own rng — a mulberry-style LCG — for a stable skyline. */
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
 }
-
-const COLS = 4;
-const FLOORS = 5;
-const RW = 230;
-const RH = 150;
-/** How hard rooms converge on the vanishing point. 0 = flat, 1 = full collapse. */
-const DEPTH = 0.22;
+const RW = 240; // world units across
+const RD = 170; // depth into the screen
+const RH = 150; // floor to ceiling
+const GAP = 26;
 const MAG = 6;
 const RELOAD_T = 1.25;
 const BOLT_T = 0.42;
@@ -118,22 +109,28 @@ export class SnipeJob {
   result: SnipeResult | null = null;
 
   private input: Input;
-  private audio: Audio;
   private seed: number;
+  private audio: Audio;
+  private rooms: Room[];
   private t = 0;
   private phaseT = 0;
 
-  // --- the tower -------------------------------------------------------------
-  private stars: { x: number; y: number; s: number; tw: number }[] = [];
-  private skyline: { x: number; w: number; h: number; lit: number[] }[] = [];
-  private flicker: number[] = [];
+  // --- three -----------------------------------------------------------------
+  private renderer: THREE.WebGLRenderer | null = null;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private roomViews: RoomView[] = [];
+  private raycaster = new THREE.Raycaster();
+  private ndc = new THREE.Vector2();
+  private camBase = new THREE.Vector3();
+  private camLook = new THREE.Vector3();
 
-  // --- actors ----------------------------------------------------------------
+  // --- actors ------------------------------------------------------------------
   private enemies: SEnemy[] = [];
-  private daisy = { col: 1, floor: 4, u: 0.5, d: 0.5, tu: 0.5, td: 0.5, moving: false, fade: 0, fadeTo: -1, barkCd: 4, biteCd: 0, t: 0, sx: 0, sy: 0 };
+  private daisy = { room: 1, u: 0.5, d: 0.5, tu: 0.5, td: 0.5, moving: false, fade: 0, fadeTo: -1, barkCd: 4, biteCd: 0, t: 0, wx: 0, wz: 0, sprite: null as THREE.Sprite | null };
   private nextId = 1;
 
-  // --- the tracker -----------------------------------------------------------
+  // --- the tracker ---------------------------------------------------------------
   hp = 6;
   maxHp = 6;
   mag = MAG;
@@ -143,7 +140,7 @@ export class SnipeJob {
   private hurtFlash = 0;
   private shake = 0;
 
-  // --- score -----------------------------------------------------------------
+  // --- score -----------------------------------------------------------------------
   score = 0;
   best = 0;
   kills = 0;
@@ -152,95 +149,444 @@ export class SnipeJob {
   private comboT = 0;
   bestCombo = 0;
 
-  // --- waves -----------------------------------------------------------------
+  // --- waves ------------------------------------------------------------------------
   waveIndex = 0;
   private queue: { kind: EnemyKind; delay: number }[] = [];
   private interT = 0;
   private banner: { title: string; sub: string; t: number; max: number } | null = null;
 
-  // --- effects ---------------------------------------------------------------
+  // --- effects ------------------------------------------------------------------------
   private tracers: Tracer[] = [];
-  private bits: Bit[] = [];
-  private texts: FloatText[] = [];
-  private scars: Scar[] = [];
   private hitMark = 0;
   private killMark = 0;
-
   private firePrev = false;
+  private disposed = false;
 
-  constructor(seed: number, input: Input, audio: Audio) {
+  constructor(seed: number, input: Input, audio: Audio, rooms: Room[]) {
     this.input = input;
     this.audio = audio;
-    this.seed = seed >>> 0 || 7;
+    this.seed = seed;
+    this.rooms = rooms.slice(0, COLS);
+    while (this.rooms.length < COLS) {
+      // The run was shorter than the diorama: loop what there is.
+      this.rooms.push(rooms[this.rooms.length % Math.max(1, rooms.length)]);
+    }
     this.best = Number(localStorage.getItem('continental-job-best') ?? 0) || 0;
-    // Deterministic scenery.
-    let s = this.seed;
-    const rnd = () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 4294967296;
-    };
-    for (let i = 0; i < 90; i++) {
-      this.stars.push({ x: rnd(), y: rnd() * 0.5, s: 0.6 + rnd() * 1.4, tw: rnd() * TAU });
-    }
-    let x = -0.05;
-    while (x < 1.1) {
-      const w = 0.05 + rnd() * 0.09;
-      const h = 0.1 + rnd() * 0.24;
-      const lit: number[] = [];
-      const rows = Math.floor(h * 40);
-      for (let i = 0; i < rows; i++) if (rnd() < 0.4) lit.push(i);
-      this.skyline.push({ x, w, h, lit });
-      x += w + 0.008 + rnd() * 0.02;
-    }
-    for (let i = 0; i < 24; i++) this.flicker.push(rnd() * TAU);
-    this.banner = { title: 'THE JOB', sub: 'the Continental, floor by floor — daisy is already inside', t: 2.6, max: 2.6 };
-    // A couple of hosts already on the floors when you arrive.
-    this.spawnEnemy('rusher', 2, 3);
-    this.spawnEnemy('flanker', 1, 2);
-    this.daisy.col = 2;
-    this.daisy.floor = 3;
+    this.camera = new THREE.PerspectiveCamera(46, 16 / 9, 1, 4000);
+    this.banner = { title: 'THE JOB', sub: 'the night you just worked — three rooms at a time', t: 2.6, max: 2.6 };
+
+    this.buildWorld();
+    // A couple of hosts already inside when you arrive.
+    this.spawnEnemy('rusher', 1);
+    this.spawnEnemy('flanker', 0);
+    this.daisy.room = 1;
     this.startWave(0);
   }
 
   // --------------------------------------------------------------------------
-  // projection — front rects on a grid, backs converged on a vanishing point
+  // world building — the actual rooms, side by side, cutaway fronts
   // --------------------------------------------------------------------------
 
-  private proj(vw: number, vh: number) {
-    const s = Math.min((vw * 0.74) / (COLS * RW), (vh * 0.64) / (FLOORS * RH));
-    const bw = COLS * RW * s;
-    const bh = FLOORS * RH * s;
-    const ox = vw / 2 - bw / 2;
-    const oy = vh * 0.5 - bh / 2 - vh * 0.03;
-    return { s, ox, oy, bw, bh, vpx: ox + bw / 2, vpy: oy + bh / 2 };
+  private buildWorld() {
+    const canvas = document.getElementById('job3d') as HTMLCanvasElement | null;
+    if (canvas) {
+      this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    }
+    const scene = this.scene;
+    scene.fog = new THREE.Fog(0x0a0c16, 700, 1600);
+
+    // Camera: down on the pavement, looking up into the cutaway rooms — the
+    // street-level angle that shows both the hosts and the skyline.
+    const totalW = COLS * RW + (COLS - 1) * GAP;
+    this.camBase.set(0, RH * 0.5, 520);
+    this.camLook.set(0, RH * 0.62, -RD * 0.4);
+    this.camera.position.copy(this.camBase);
+
+    // Night sky, one big gradient dome.
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(1500, 24, 16),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: {},
+        vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+        fragmentShader: `
+          varying vec3 vP;
+          void main(){
+            float h = clamp(vP.y / 1500.0 * 0.5 + 0.5, 0.0, 1.0);
+            vec3 top = vec3(0.027, 0.035, 0.07);
+            vec3 mid = vec3(0.05, 0.066, 0.125);
+            vec3 hor = vec3(0.08, 0.1, 0.17);
+            vec3 c = h > 0.55 ? mix(mid, top, (h - 0.55) / 0.45) : mix(hor, mid, h / 0.55);
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+      }),
+    );
+    scene.add(sky);
+
+    // Stars.
+    const starGeo = new THREE.BufferGeometry();
+    const starPos = new Float32Array(360 * 3);
+    for (let i = 0; i < 360; i++) {
+      const a = Math.random() * TAU;
+      const y = 200 + Math.random() * 900;
+      const rr = 1200 + Math.random() * 200;
+      starPos[i * 3] = Math.cos(a) * rr;
+      starPos[i * 3 + 1] = y;
+      starPos[i * 3 + 2] = Math.sin(a) * rr - 400;
+    }
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xdde4ff, size: 2.2, sizeAttenuation: false, fog: false })));
+
+    // Moon.
+    const moon = new THREE.Mesh(
+      new THREE.SphereGeometry(26, 20, 20),
+      new THREE.MeshBasicMaterial({ color: 0xece8d8, fog: false }),
+    );
+    moon.position.set(560, 620, -900);
+    scene.add(moon);
+
+    // Ambient: dim blue night, with a warm key so interiors read.
+    scene.add(new THREE.AmbientLight(0x4d5878, 1.9));
+    const key = new THREE.DirectionalLight(0xffe2b0, 1.15);
+    key.position.set(-200, 500, 400);
+    scene.add(key);
+
+    // The street: wet asphalt out in front.
+    const street = new THREE.Mesh(
+      new THREE.PlaneGeometry(3000, 1400),
+      new THREE.MeshLambertMaterial({ color: 0x14121c }),
+    );
+    street.rotation.x = -Math.PI / 2;
+    street.position.set(0, -1, 350);
+    scene.add(street);
+
+    // Distant skyline — dark boxes with lit windows, both sides of the road.
+    const rnd = rng(this.seed || 1);
+    // (seeded rng — the skyline is a backdrop, not a promise)
+    const cityMat = new THREE.MeshLambertMaterial({ color: 0x0c0f1c });
+    const winMat = new THREE.MeshBasicMaterial({ color: 0xe8b54a });
+    for (let i = 0; i < 26; i++) {
+      const w = 60 + rnd() * 120;
+      const h = 120 + rnd() * 420;
+      const x = (rnd() - 0.5) * 2600;
+      const z = -500 - rnd() * 600;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), cityMat);
+      b.position.set(x, h / 2, z);
+      scene.add(b);
+      // A few lit windows per building.
+      const n = Math.floor(rnd() * 10);
+      for (let k = 0; k < n; k++) {
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(6, 8), winMat);
+        win.position.set(x + (rnd() - 0.5) * w * 0.8, 20 + rnd() * (h - 40), z + w / 2 + 0.5);
+        scene.add(win);
+      }
+    }
+
+    // Street lamps in front of the facade.
+    for (let i = 0; i < 3; i++) {
+      const lx = (i - 1) * 340;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3, 120, 6), new THREE.MeshLambertMaterial({ color: 0x241f2e }));
+      post.position.set(lx, 60, 300);
+      scene.add(post);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(6, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffdca0 }));
+      bulb.position.set(lx, 122, 300);
+      scene.add(bulb);
+      const lamp = new THREE.PointLight(0xffcf90, 0.7, 420, 1.6);
+      lamp.position.set(lx, 118, 300);
+      scene.add(lamp);
+    }
+
+    // The rooms themselves.
+    this.rooms.forEach((room, i) => this.buildRoom(room, i, totalW));
+
+    // Cornice + sign over the middle.
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(totalW * 0.5, 26, 10),
+      new THREE.MeshLambertMaterial({ color: 0x241f2b }),
+    );
+    sign.position.set(0, RH + 34, RD * 0 + 6);
+    scene.add(sign);
+    const signGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(totalW * 0.46, 14, 2),
+      new THREE.MeshBasicMaterial({ color: 0xffd68c }),
+    );
+    signGlow.position.set(0, RH + 34, 12);
+    scene.add(signGlow);
+    // Entrance canopy under the middle room.
+    const canopy = new THREE.Mesh(
+      new THREE.BoxGeometry(120, 8, 46),
+      new THREE.MeshLambertMaterial({ color: 0x241f2b }),
+    );
+    canopy.position.set(0, RH - 16, 24);
+    scene.add(canopy);
   }
 
-  private roomRect(c: number, f: number, p: ReturnType<SnipeJob['proj']>) {
-    return { x: p.ox + c * RW * p.s, y: p.oy + f * RH * p.s, w: RW * p.s, h: RH * p.s };
+  private buildRoom(room: Room, index: number, totalW: number) {
+    const g = new THREE.Group();
+    const x1 = -totalW / 2 + index * (RW + GAP) + RW;
+    const x0 = x1 - RW;
+    g.position.set((x0 + x1) / 2, 0, -RD / 2);
+    this.scene.add(g);
+
+    const biome = room.biome;
+    const wallMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(biome.wall) });
+    const wallDark = new THREE.MeshLambertMaterial({ color: new THREE.Color(biome.wall).multiplyScalar(0.7) });
+    const floorMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(biome.floorB) });
+    const trimMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(biome.wood) });
+    const view: RoomView = { group: g, x0, x1, z0: -RD, z1: 0, doors: [], lights: [], lightPhases: [] };
+
+    const box = (
+      mat: THREE.Material, w: number, h: number, d: number,
+      x: number, y: number, z: number,
+    ) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      g.add(m);
+      return m;
+    };
+    const cx = RW / 2; // group-local centre
+
+    // Back wall, side walls, floor, ceiling. The front is open to the street.
+    box(wallMat, RW + 14, RH + 14, 12, cx, RH / 2, -RD + 6);
+    box(wallDark, 12, RH + 14, RD, 6, RH / 2, -RD / 2);
+    box(wallDark, 12, RH + 14, RD, RW - 6, RH / 2, -RD / 2);
+    box(floorMat, RW, 8, RD, cx, -4, -RD / 2);
+    box(wallMat, RW + 14, 10, RD, cx, RH + 5, -RD / 2);
+    // Wainscot on the back wall — the house has taste.
+    box(trimMat, RW - 20, 26, 4, cx, 13, -RD + 14);
+    // Baseboard light strip so the floor reads.
+    box(new THREE.MeshBasicMaterial({ color: new THREE.Color(biome.lightColor).multiplyScalar(0.35) }), RW - 30, 2, 3, cx, 27, -RD + 15);
+
+    // Floor texture hint: a runner rug in the biome's accent.
+    const rug = new THREE.Mesh(
+      new THREE.PlaneGeometry(RW * 0.46, RD * 0.5),
+      new THREE.MeshLambertMaterial({ color: new THREE.Color(biome.accent).multiplyScalar(0.55) }),
+    );
+    rug.rotation.x = -Math.PI / 2;
+    rug.position.set(cx, 0.6, -RD * 0.52);
+    g.add(rug);
+
+    // Doorways: the real rooms' doors become actual openings in the side walls.
+    const doorZs: number[] = [];
+    for (const d of room.doors) {
+      // Map the door's position along its wall to a z on this room's side walls.
+      let sideZ: number;
+      if (d.side === 'w') sideZ = (d.y / room.h) * RD;
+      else if (d.side === 'e') sideZ = (d.y / room.h) * RD;
+      else if (d.side === 'n') sideZ = RD * 0.25;
+      else sideZ = RD * 0.75;
+      sideZ = RD - sideZ; // group z runs 0 (front) .. -RD (back)
+      doorZs.push(sideZ);
+      // A door frame + light in the back wall where the door was.
+      const dx = d.side === 'w' ? 26 : d.side === 'e' ? RW - 26 : (d.x / room.w) * RW;
+      const dz = d.side === 'n' || d.side === 's' ? -RD + 13 : sideZ;
+      const frame = box(trimMat, d.side === 'n' || d.side === 's' ? 64 : 10, 96, d.side === 'n' || d.side === 's' ? 8 : 64, dx, 48, dz);
+      frame.material = trimMat;
+      const glow = new THREE.Mesh(
+        new THREE.PlaneGeometry(d.side === 'n' || d.side === 's' ? 48 : 0.1, 80),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(biome.lightColor), transparent: true, opacity: 0.25 }),
+      );
+      if (d.side === 'w' || d.side === 'e') {
+        glow.rotation.y = Math.PI / 2;
+        glow.scale.x = 48;
+        glow.position.set(dx + (d.side === 'w' ? 6 : -6), 46, dz);
+      } else {
+        glow.position.set(dx, 46, dz + 7);
+      }
+      g.add(glow);
+    }
+    view.doors = doorZs;
+
+    // The real props of the real room, scaled into the diorama.
+    const sx = RW / room.w;
+    const sz = RD / room.h;
+    for (const p of room.props) {
+      if (p.dead) continue;
+      this.buildProp(g, p, sx, sz, biome);
+    }
+
+    // A warm light inside each room — the one that flickers.
+    const light = new THREE.PointLight(new THREE.Color(biome.lightColor), 1.9, RW * 2.2, 1.3);
+    light.position.set(cx, RH - 24, -RD * 0.45);
+    g.add(light);
+    view.lights.push(light);
+    view.lightPhases.push(Math.random() * TAU);
+
+    this.roomViews.push(view);
   }
 
-  /** A point on the floor of a room: u across, d deep. Returns screen pos + scale. */
-  private footPoint(c: number, f: number, u: number, d: number, p: ReturnType<SnipeJob['proj']>) {
-    const r = this.roomRect(c, f, p);
-    const fx = r.x + u * r.w;
-    const fy = r.y + r.h;
-    const bx = lerp(fx, p.vpx, DEPTH);
-    const by = lerp(fy, p.vpy, DEPTH);
-    return { x: lerp(fx, bx, d), y: lerp(fy, by, d), k: lerp(1, 1 - DEPTH, d) };
+  /** A prop from the 2D room, rebuilt as boxes. Heights mirror the 2D render. */
+  private buildProp(g: THREE.Group, p: Prop, sx: number, sz: number, biome: Biome) {
+    const w = Math.max(10, p.w * sx);
+    const d = Math.max(10, p.h * sz);
+    const h = Math.max(8, p.height);
+    const x = (p.x / 1) * sx; // group-local: room coords are already 0..w
+    const z = -p.y * sz;
+    const local = new THREE.Group();
+    local.position.set(x - RW / 2, 0, z + RD / 2);
+    // Wait — group origin is the room's left-front corner after positioning? No:
+    // buildRoom positioned g at the room centre; prop x is 0..room.w, so offset
+    // by -RW/2 to centre, and z: room y 0..h maps to 0..-RD in group space.
+    local.position.set((p.x * sx) - RW / 2, 0, -(p.y * sz));
+
+    const tint = new THREE.Color(p.tint || biome.wood);
+    const mat = new THREE.MeshLambertMaterial({ color: tint });
+    const dark = new THREE.MeshLambertMaterial({ color: tint.clone().multiplyScalar(0.65) });
+
+    const add = (m: THREE.Mesh) => local.add(m);
+    const box = (mm: THREE.Material, bw: number, bh: number, bd: number, bx: number, by: number, bz: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mm);
+      m.position.set(bx, by, bz);
+      add(m);
+    };
+
+    switch (p.kind) {
+      case 'wall':
+        box(mat, w, h, d, 0, h / 2, 0);
+        break;
+      case 'pillar': {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 10), mat);
+        cyl.position.y = h / 2;
+        add(cyl);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(w / 2 + 5, w / 2 + 5, 8, 10), dark);
+        cap.position.y = h;
+        add(cap);
+        break;
+      }
+      case 'table':
+      case 'desk':
+      case 'counter':
+        box(mat, w, 8, d, 0, h - 4, 0);
+        box(dark, w * 0.86, h - 8, d * 0.8, 0, (h - 8) / 2, 0);
+        break;
+      case 'stool': {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 8), mat);
+        cyl.position.y = h / 2;
+        add(cyl);
+        break;
+      }
+      case 'sofa':
+        box(mat, w, h * 0.6, d, 0, h * 0.3, 0);
+        box(dark, w, h * 0.55, d * 0.32, 0, h * 0.75, -d * 0.34);
+        break;
+      case 'crate':
+        box(mat, w, h, d, 0, h / 2, 0);
+        break;
+      case 'barrel': {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 10), mat);
+        cyl.position.y = h / 2;
+        add(cyl);
+        break;
+      }
+      case 'plant': {
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.4, w * 0.3, h * 0.5, 8), dark);
+        pot.position.y = h * 0.25;
+        add(pot);
+        const leaf = new THREE.Mesh(new THREE.ConeGeometry(w * 0.6, h * 1.6, 7), new THREE.MeshLambertMaterial({ color: 0x3f5a45 }));
+        leaf.position.y = h + h * 0.5;
+        add(leaf);
+        break;
+      }
+      case 'chandelier': {
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 40, 6), dark);
+        stem.position.y = RH - 20;
+        add(stem);
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(w / 2, 3, 6, 14),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(biome.lightColor) }),
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = RH - 42;
+        add(ring);
+        break;
+      }
+      case 'sign': {
+        const panel = new THREE.Mesh(
+          new THREE.BoxGeometry(w, h * 0.6, 6),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(biome.accent) }),
+        );
+        panel.position.y = h + 20;
+        add(panel);
+        break;
+      }
+      case 'mirror':
+        box(mat, w, h, 5, 0, h / 2 + 10, 0);
+        box(new THREE.MeshBasicMaterial({ color: 0x2c3444 }), w - 10, h - 12, 5.5, 0, h / 2 + 10, 0.5);
+        break;
+      case 'statue': {
+        const base = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.4, d), dark);
+        base.position.y = h * 0.2;
+        add(base);
+        const fig = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.28, w * 0.4, h * 0.8, 8), mat);
+        fig.position.y = h * 0.4 + h * 0.4;
+        add(fig);
+        break;
+      }
+      case 'piano':
+        box(mat, w, h, d, 0, h / 2, 0);
+        box(dark, w * 0.7, h * 0.5, d * 0.7, 0, h + h * 0.2, 0);
+        break;
+      case 'car':
+        box(mat, w, h * 0.62, d, 0, h * 0.36, 0);
+        box(dark, w * 0.55, h * 0.5, d * 0.86, -w * 0.06, h * 0.85, 0);
+        break;
+      case 'railing':
+        box(mat, w, 4, d, 0, h, 0);
+        for (let i = 0; i <= 4; i++) {
+          box(dark, 3, h, 3, -w / 2 + (w / 4) * i, h / 2, 0);
+        }
+        break;
+      default:
+        box(mat, w, h, d, 0, h / 2, 0);
+    }
+    g.add(local);
+  }
+
+  // --------------------------------------------------------------------------
+  // actor sprites — the same 2D characters, drawn to canvases and billboards
+  // --------------------------------------------------------------------------
+
+  private spriteFor(kind: EnemyKind | 'john' | 'corgi', suit: Suit | null, gun: 'pistol' | 'shotgun' | 'rifle' | 'smg' | 'none', flash = 0): THREE.Sprite {
+    const c = document.createElement('canvas');
+    const S = 140;
+    c.width = S;
+    c.height = S;
+    const ctx = c.getContext('2d')!;
+    if (kind === 'corgi') {
+      drawCorgi(ctx, S / 2, S * 0.72, Math.PI / 2, 0, false);
+    } else {
+      drawHumanoid(ctx, {
+        x: S / 2, y: S * 0.72, aim: Math.PI / 2, face: Math.PI / 2, r: 26,
+        suit: suit ?? BIOMES[0].suits[0],
+        blood: 0, kind, gun, firing: 0, walkPhase: 0, moving: false,
+        flash, rim: '#cfe0ff', shadow: false,
+      });
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+    sprite.scale.set(64, 64, 1);
+    return sprite;
   }
 
   // --------------------------------------------------------------------------
   // spawning and waves
   // --------------------------------------------------------------------------
 
-  private spawnEnemy(kind: EnemyKind, col: number, floor: number) {
+  private spawnEnemy(kind: EnemyKind, roomIndex: number) {
     const def = ENEMIES[kind];
-    const suits = BIOMES[0].suits;
+    // Daisies take the middle rooms; the brutes get the wide ones.
+    if (kind === 'shield' || kind === 'sniper') {
+      roomIndex = 1;
+    } else if (kind === 'brute') {
+      roomIndex = 0;
+    }
     const e: SEnemy = {
       id: this.nextId++,
       kind,
-      col: clamp(col, 0, COLS - 1),
-      floor: clamp(floor, 0, FLOORS - 1),
+      room: clamp(roomIndex, 0, this.roomViews.length - 1),
       u: 0.25 + Math.random() * 0.5,
       d: 0.92,
       tu: 0.25 + Math.random() * 0.5,
@@ -255,14 +601,32 @@ export class SnipeJob {
       fireCd: 1.6 + Math.random() * 2.4,
       speed: 0.16 + Math.random() * 0.1 + (kind === 'rusher' ? 0.14 : 0),
       score: def.scoreVal,
-      suit: suits[(this.nextId + kind.length) % suits.length],
+      suit: BIOMES[0].suits[(this.nextId + kind.length) % BIOMES[0].suits.length],
       weapon: def.weapon,
       walkPhase: Math.random() * 10,
-      sx: 0, sy: 0, cx: 0, cy: 0, cr: 20,
+      wx: 0, wy: 0, wz: 0,
       aware: false,
     };
+    this.makeEnemyVisuals(e);
     this.enemies.push(e);
     return e;
+  }
+
+  private makeEnemyVisuals(e: SEnemy) {
+    const big = e.kind === 'brute' || e.kind === 'boss' ? 1.3 : 1;
+    e.sprite = this.spriteFor(e.kind, e.suit, e.weapon);
+    e.sprite.scale.set(58 * big, 58 * big, 1);
+    this.scene.add(e.sprite);
+    // A ghost body under him: a dark capsule that reads as a person in shadow.
+    e.ghost = new THREE.Group();
+    const bodyMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(e.suit.jacket).multiplyScalar(0.8) });
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(9 * big, 26 * big, 4, 8), bodyMat);
+    body.position.y = 26 * big;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(8 * big, 10, 10), new THREE.MeshLambertMaterial({ color: new THREE.Color(e.suit.skin) }));
+    head.position.y = 52 * big;
+    e.ghost.add(body, head);
+    this.scene.add(e.ghost);
+    e.body = e.ghost;
   }
 
   private startWave(n: number) {
@@ -291,7 +655,8 @@ export class SnipeJob {
       this.banner.t -= dt;
       if (this.banner.t <= 0) this.banner = null;
     }
-    this.updateFx(dt);
+    for (const tr of this.tracers) tr.t += dt;
+    this.tracers = this.tracers.filter((tr) => tr.t < tr.max);
     this.recoil = damp(this.recoil, 0, 10, dt);
     this.shake = damp(this.shake, 0, 8, dt);
     this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.4);
@@ -310,7 +675,6 @@ export class SnipeJob {
     }
 
     if (this.phase === 'over' || this.phase === 'done') {
-      // Any key or click leaves — back to the lobby.
       const click = inp.wasPressed('Mouse0') || inp.btnPressed('dash');
       if ((this.phaseT > 0.7 && inp.anyPressed()) || click) {
         this.audio.ui();
@@ -319,7 +683,6 @@ export class SnipeJob {
       return null;
     }
 
-    // ESC backs out to the title mid-job.
     if (inp.wasPressed('Escape')) {
       this.audio.ui(false);
       return 'title';
@@ -354,9 +717,6 @@ export class SnipeJob {
       }
     }
 
-    // --- actors ---------------------------------------------------------------
-    const p = this.proj(this.input.px + 0.001, 1); // only for shapes; real draw uses vw/vh
-    void p;
     this.updateEnemies(dt);
     this.updateDaisy(dt);
     this.updateWaves(dt);
@@ -368,7 +728,27 @@ export class SnipeJob {
       this.saveBest();
     }
 
+    // The camera drifts, and the shot shakes it.
+    const cam = this.camera;
+    cam.position.x = this.camBase.x + Math.sin(this.t * 0.13) * 6 + (Math.random() - 0.5) * this.shake;
+    cam.position.y = this.camBase.y + Math.cos(this.t * 0.11) * 4 + (Math.random() - 0.5) * this.shake;
+    cam.position.z = this.camBase.z;
+    cam.lookAt(this.camLook);
+
+    this.render();
     return null;
+  }
+
+  /** Resize the 3D canvas to whatever the main canvas is. */
+  resize(vw: number, vh: number) {
+    this.lastVw = vw;
+    this.lastVh = vh;
+    if (this.renderer) {
+      const dpr = this.renderer.getPixelRatio() || 1;
+      this.renderer.setSize(Math.round(vw * dpr), Math.round(vh * dpr), false);
+      this.camera.aspect = vw / vh;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private saveBest() {
@@ -378,6 +758,17 @@ export class SnipeJob {
     }
   }
 
+  /** Ray from the crosshair through the scene; returns the hit point on the z-plane of the aim. */
+  private aimPoint(): THREE.Vector3 {
+    this.ndc.set((this.input.px / Math.max(1, this.lastVw)) * 2 - 1, -(this.input.py / Math.max(1, this.lastVh)) * 2 + 1);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    const dir = this.raycaster.ray.direction;
+    const o = this.raycaster.ray.origin;
+    // Intersect the mid-room plane.
+    const t = (-RD * 0.45 - o.z) / (dir.z || -1);
+    return new THREE.Vector3(o.x + dir.x * t, o.y + dir.y * t, -RD * 0.45);
+  }
+
   private shoot() {
     this.mag--;
     this.boltT = BOLT_T;
@@ -385,53 +776,37 @@ export class SnipeJob {
     this.shake = Math.max(this.shake, 3.4);
     this.audio.shot('rifle');
 
-    const vw = this.lastVw;
-    const vh = this.lastVh;
-    const m = this.muzzlePoint();
+    const aim = this.aimPoint();
 
-    // Hit test against live enemies in screen space.
+    // Hit test against live enemies in world space.
     let best: SEnemy | null = null;
     let bd = 1e9;
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      const d = Math.hypot(this.input.px - e.cx, this.input.py - e.cy);
-      if (d < e.cr * 1.5 && d < bd) {
+      const d = Math.hypot(aim.x - e.wx, aim.y - (e.wy + 30));
+      if (d < 46 && d < bd) {
         bd = d;
         best = e;
       }
     }
 
+    const muzzle = new THREE.Vector3(this.lastVw * 0.76 > 0 ? 120 : 120, 40, 240);
     if (best) {
-      this.tracers.push({ x0: m.x, y0: m.y, x1: best.cx, y1: best.cy, t: 0, max: 0.14, color: '#ffe9b8', width: 2.6 });
+      this.tracers.push({ a: muzzle, b: new THREE.Vector3(best.wx, best.wy + 30, best.wz), t: 0, max: 0.14, color: '#ffe9b8', width: 2.6 });
       this.hitMark = 1;
       this.hurtEnemy(best, SHOT_DMG, false);
       // Railgun flavour: the round keeps going through whoever is behind them.
       for (const o of this.enemies) {
-        if (o === best || !o.alive || o.col !== best.col || o.floor !== best.floor) continue;
-        if (Math.hypot(o.cx - best.cx, o.cy - best.cy) < best.cr * 3.2) {
-          this.tracers.push({ x0: best.cx, y0: best.cy, x1: o.cx, y1: o.cy, t: 0, max: 0.12, color: '#ffd98a', width: 1.8 });
+        if (o === best || !o.alive || o.room !== best.room) continue;
+        if (Math.abs(o.wx - best.wx) < 70 && Math.abs(o.wz - best.wz) < 40) {
+          this.tracers.push({ a: new THREE.Vector3(best.wx, best.wy + 30, best.wz), b: new THREE.Vector3(o.wx, o.wy + 30, o.wz), t: 0, max: 0.12, color: '#ffd98a', width: 1.8 });
           this.hurtEnemy(o, SHOT_DMG * 0.5, false);
           break;
         }
       }
     } else {
-      // Miss: the round punches the back wall of whichever room it landed in.
-      const sc = this.roomAt(this.input.px, this.input.py);
-      this.tracers.push({ x0: m.x, y0: m.y, x1: this.input.px, y1: this.input.py, t: 0, max: 0.12, color: '#ffe9b8', width: 2 });
-      if (sc) {
-        this.scars.push({ col: sc.c, floor: sc.f, u: clamp((this.input.px - sc.x) / sc.w, 0.08, 0.92), t: 0 });
-        if (this.scars.length > 40) this.scars.shift();
-        this.bits.push(...this.puff(this.input.px, this.input.py, 6, '#c9c2b2', 60));
-      }
-      this.audio.shellPing();
+      this.tracers.push({ a: muzzle, b: aim, t: 0, max: 0.12, color: '#ffe9b8', width: 2 });
     }
-
-    // Brass.
-    this.bits.push({
-      x: vw * 0.72, y: vh * 0.92,
-      vx: 120 + Math.random() * 80, vy: -160 - Math.random() * 80,
-      t: 0, max: 0.9, size: 3, color: '#e8b54a', grav: 620,
-    });
 
     if (this.mag === 0 && this.reloadT <= 0) {
       this.reloadT = RELOAD_T;
@@ -444,7 +819,7 @@ export class SnipeJob {
     e.hitFlash = 1;
     e.td = clamp(e.td + 0.16, 0, 1); // knocked back into the room
     e.aware = true;
-    this.bits.push(...this.puff(e.cx, e.cy, byDaisy ? 8 : 10, '#a3242c', 120));
+    if (e.hitFlash > 0.9) this.audio.hit();
     if (e.hp <= 0) {
       e.alive = false;
       e.deathT = 0;
@@ -455,41 +830,33 @@ export class SnipeJob {
       this.bestCombo = Math.max(this.bestCombo, this.combo);
       const gained = Math.round(e.score * (1 + (this.combo - 1) * 0.25));
       this.score += gained;
-      this.texts.push({
-        x: e.cx, y: e.cy - 26, t: 0, max: 0.9,
-        str: byDaisy ? `+${gained} DAISY` : `+${gained}`,
-        color: byDaisy ? '#ff9ab8' : this.combo >= 3 ? '#ffd36a' : '#f0e6d2',
-        size: this.combo >= 3 ? 19 : 15,
-      });
-      if (this.combo >= 3) {
-        this.texts.push({ x: e.cx, y: e.cy - 48, t: 0, max: 0.9, str: `×${this.combo}`, color: '#ff7a5a', size: 17 });
-      }
       this.killMark = 1;
       this.audio.kill();
       this.shake = Math.max(this.shake, byDaisy ? 2 : 4);
-    } else {
-      this.audio.hit();
     }
+  }
+
+  private roomPos(room: number, u: number, d: number) {
+    const v = this.roomViews[room];
+    return { x: v.x0 + u * (v.x1 - v.x0), z: -(d) * RD };
   }
 
   private updateEnemies(dt: number) {
     for (const e of this.enemies) {
       if (!e.alive) {
         e.deathT = Math.min(1, e.deathT + dt * 3);
+        if (e.sprite) (e.sprite.material as THREE.SpriteMaterial).opacity = 1 - e.deathT;
+        if (e.ghost) e.ghost.position.y = -e.deathT * 30;
         continue;
       }
       if (e.hitFlash > 0) e.hitFlash -= dt * 5;
       e.walkPhase += dt * 11;
 
       if (e.state === 'enter') {
-        // Walking in from the back door of the room.
         e.t -= dt;
         e.d = damp(e.d, e.td, 4, dt);
         if (e.t <= 0 && Math.abs(e.d - e.td) < 0.08) e.state = 'walk';
-        continue;
-      }
-
-      if (e.state === 'aim') {
+      } else if (e.state === 'aim') {
         e.t -= dt;
         e.aware = true;
         if (e.t <= 0) {
@@ -497,85 +864,93 @@ export class SnipeJob {
           this.enemyShoot(e);
           e.fireCd = 2.2 + Math.random() * 2.6;
         }
-        continue;
-      }
-
-      if (e.state === 'lunge') {
+      } else if (e.state === 'lunge') {
         e.t -= dt;
         if (e.t <= 0) e.state = 'walk';
-        continue;
-      }
-
-      // --- walk ---------------------------------------------------------------
-      if (e.fireCd > 0) e.fireCd -= dt;
-      const du = e.tu - e.u;
-      const dd = e.td - e.d;
-      const m = Math.hypot(du, dd);
-      if (m > 0.02) {
-        const sp = e.speed * (e.kind === 'rusher' || e.kind === 'brute' ? 1.5 : 1);
-        e.u += (du / m) * sp * dt;
-        e.d += (dd / m) * sp * dt;
       } else {
-        // Reached the target: idle, then pick another — or leave through the door.
-        e.t -= dt;
-        if (e.t <= 0) {
-          e.t = 0.6 + Math.random() * 1.8;
-          if (Math.random() < 0.3 && (e.col > 0 || e.col < COLS - 1)) {
-            // Head for a side door and slip into the next room.
-            const dir = e.col === 0 ? 1 : e.col === COLS - 1 ? -1 : Math.random() < 0.5 ? -1 : 1;
-            e.tu = dir < 0 ? 0.04 : 0.96;
-            e.td = 0.4 + Math.random() * 0.3;
-            // Remember where we are going: stash on fireCd sign trick.
-            (e as SEnemy & { nextCol?: number }).nextCol = e.col + dir;
-          } else {
-            e.tu = 0.15 + Math.random() * 0.7;
-            e.td = 0.2 + Math.random() * 0.6;
+        // --- walk -------------------------------------------------------------
+        if (e.fireCd > 0) e.fireCd -= dt;
+        const du = e.tu - e.u;
+        const dd = e.td - e.d;
+        const m = Math.hypot(du, dd);
+        if (m > 0.02) {
+          const sp = e.speed * (e.kind === 'rusher' || e.kind === 'brute' ? 1.5 : 1);
+          e.u += (du / m) * sp * dt;
+          e.d += (dd / m) * sp * dt;
+          e.walkPhase += dt * 4;
+        } else {
+          e.t -= dt;
+          if (e.t <= 0) {
+            e.t = 0.6 + Math.random() * 1.8;
+            if (Math.random() < 0.3) {
+              // Head for a side door and slip into the next room.
+              const dir = e.room === 0 ? 1 : e.room === this.roomViews.length - 1 ? -1 : Math.random() < 0.5 ? -1 : 1;
+              e.nextRoom = e.room + dir;
+              e.tu = dir < 0 ? 0.04 : 0.96;
+              e.td = 0.4 + Math.random() * 0.3;
+            } else {
+              e.tu = 0.15 + Math.random() * 0.7;
+              e.td = 0.2 + Math.random() * 0.6;
+            }
           }
         }
-      }
-      // Crossing a doorway.
-      const nx = (e as SEnemy & { nextCol?: number }).nextCol;
-      if (nx !== undefined && Math.abs(e.u - (nx > e.col ? 0.96 : 0.04)) < 0.03) {
-        e.col = clamp(nx, 0, COLS - 1);
-        e.u = nx > 0 ? 0.94 : 0.06;
-        (e as SEnemy & { nextCol?: number }).nextCol = undefined;
-        e.tu = 0.3 + Math.random() * 0.4;
-        e.td = 0.35 + Math.random() * 0.3;
+        // Crossing a doorway.
+        if (e.nextRoom !== undefined && Math.abs(e.u - (e.nextRoom > e.room ? 0.96 : 0.04)) < 0.03) {
+          e.room = clamp(e.nextRoom, 0, this.roomViews.length - 1);
+          e.u = e.nextRoom > e.room ? 0.94 : 0.06;
+          e.nextRoom = undefined;
+          e.tu = 0.3 + Math.random() * 0.4;
+          e.td = 0.35 + Math.random() * 0.3;
+        }
+
+        // Shooters take aim at you; chargers close to the glass and lunge.
+        if (e.weapon !== 'none' && e.fireCd <= 0 && e.d < 0.85) {
+          e.state = 'aim';
+          e.t = e.kind === 'sniper' ? 0.95 : 0.65;
+        } else if ((e.kind === 'rusher' || e.kind === 'brute') && e.d < 0.16 && e.fireCd <= 0) {
+          e.state = 'lunge';
+          e.t = 0.4;
+          e.fireCd = 1.5 + Math.random();
+          this.shake = Math.max(this.shake, 2.5);
+          if (Math.random() < 0.5) this.hurtTracker(1);
+        }
       }
 
-      // Shooters take aim at you; chargers close to the glass and lunge.
-      if (e.weapon !== 'none' && e.fireCd <= 0 && e.d < 0.85) {
-        e.state = 'aim';
-        e.t = e.kind === 'sniper' ? 0.95 : 0.65;
-      } else if ((e.kind === 'rusher' || e.kind === 'brute') && e.d < 0.16 && e.fireCd <= 0) {
-        e.state = 'lunge';
-        e.t = 0.4;
-        e.fireCd = 1.5 + Math.random();
-        this.shake = Math.max(this.shake, 2.5);
-        if (Math.random() < 0.5) this.hurtTracker(1, e);
-        else this.texts.push({ x: e.cx, y: e.cy - 30, t: 0, max: 0.6, str: 'miss', color: '#9aa0ad', size: 12 });
+      const wp = this.roomPos(e.room, e.u, e.d);
+      e.wx = wp.x;
+      e.wz = wp.z;
+      e.wy = 0;
+      if (e.sprite) {
+        e.sprite.position.set(e.wx, 34, e.wz);
+        // A lunge lifts him toward the glass.
+        if (e.state === 'lunge') e.sprite.position.z += 26;
+        // Flash the silhouette when hit — the whole sprite goes white.
+        const flash = clamp(e.hitFlash, 0, 1);
+        const mat = e.sprite.material as THREE.SpriteMaterial;
+        mat.color.setRGB(1 + flash * 2.2, 1 + flash * 2.2, 1 + flash * 2.2);
       }
+      if (e.ghost) e.ghost.position.set(e.wx, 0, e.wz);
     }
-    // Cull long-dead bodies once the fade is done — the room keeps the scar.
-    this.enemies = this.enemies.filter((e) => e.alive || e.deathT < 1 || this.t < 40);
+    // Cull long-dead bodies.
+    this.enemies = this.enemies.filter((e) => {
+      if (e.alive || e.deathT < 1) return true;
+      if (e.sprite) this.scene.remove(e.sprite);
+      if (e.ghost) this.scene.remove(e.ghost);
+      return false;
+    });
   }
 
   private enemyShoot(e: SEnemy) {
-    const vw = this.lastVw;
-    const vh = this.lastVh;
-    // A tracer from their window toward the street. Where it lands is mostly
-    // theatre; the hit chance is the sting.
-    const tx = vw / 2 + (Math.random() - 0.5) * vw * 0.24;
-    const ty = vh * 0.78 + (Math.random() - 0.5) * vh * 0.1;
-    this.tracers.push({ x0: e.cx, y0: e.cy, x1: tx, y1: ty, t: 0, max: 0.16, color: '#ff9a6a', width: 2.2 });
+    const from = new THREE.Vector3(e.wx, 34, e.wz);
+    const to = new THREE.Vector3((Math.random() - 0.5) * 500, 40 + Math.random() * 60, 320);
+    this.tracers.push({ a: from, b: to, t: 0, max: 0.16, color: '#ff9a6a', width: 2.2 });
     this.audio.shot(e.kind === 'sniper' ? 'rifle' : e.kind === 'shotgunner' ? 'shotgun' : 'enemy');
     const hitChance = e.kind === 'sniper' ? 0.62 : e.kind === 'shotgunner' ? 0.4 : 0.45;
-    if (Math.random() < hitChance) this.hurtTracker(1, e);
-    else this.bits.push(...this.puff(tx, ty, 5, '#8a8272', 50));
+    if (Math.random() < hitChance) this.hurtTracker(1);
   }
 
-  private hurtTracker(dmg: number, _by: SEnemy) {
-    this.hp -= dmg;
+  private hurtTracker(_dmg: number) {
+    this.hp -= 1;
     this.hurtFlash = 1;
     this.shake = Math.max(this.shake, 6);
     this.audio.hurt();
@@ -587,20 +962,19 @@ export class SnipeJob {
     if (dz.barkCd > 0) dz.barkCd -= dt;
     if (dz.biteCd > 0) dz.biteCd -= dt;
 
-    // Fade transition between rooms (the stairwell).
+    // Fade transition between rooms (the door between them).
     if (dz.fadeTo >= 0) {
       dz.fade -= dt * 3.2;
       if (dz.fade <= 0) {
         dz.fade = 0;
-        dz.floor = clamp(dz.fadeTo, 0, FLOORS - 1);
+        dz.room = clamp(dz.fadeTo, 0, this.roomViews.length - 1);
         dz.fadeTo = -1;
       }
       return;
     }
 
-    const here = this.enemies.filter((e) => e.alive && e.col === dz.col && e.floor === dz.floor);
+    const here = this.enemies.filter((e) => e.alive && e.room === dz.room);
     if (here.length) {
-      // Chase the closest one and bite.
       let best = here[0];
       let bd = 1e9;
       for (const e of here) {
@@ -627,55 +1001,53 @@ export class SnipeJob {
         dz.barkCd = 5 + Math.random() * 5;
         if (Math.random() < 0.5) this.audio.bark();
       }
-      return;
-    }
-
-    // No one here: find a room with company and take the stairs or the door.
-    dz.moving = true;
-    let target: { col: number; floor: number } | null = null;
-    let bestN = 0;
-    const around = [
-      { col: dz.col - 1, floor: dz.floor }, { col: dz.col + 1, floor: dz.floor },
-      { col: dz.col, floor: dz.floor - 1 }, { col: dz.col, floor: dz.floor + 1 },
-    ];
-    for (const a of around) {
-      if (a.col < 0 || a.col >= COLS || a.floor < 0 || a.floor >= FLOORS) continue;
-      const n = this.enemies.filter((e) => e.alive && e.col === a.col && e.floor === a.floor).length;
-      if (n > bestN) {
-        bestN = n;
-        target = a;
-      }
-    }
-    if (target && bestN > 0) {
-      // Walk to the nearest edge, then fade through.
-      const edgeU = target.col < dz.col ? 0.08 : target.col > dz.col ? 0.92 : dz.u;
-      const edgeD = target.floor < dz.floor ? 0.1 : target.floor > dz.floor ? 0.9 : dz.d;
-      const du = edgeU - dz.u;
-      const dd = edgeD - dz.d;
-      const m = Math.hypot(du, dd);
-      if (m > 0.04) {
-        dz.u += (du / m) * 0.5 * dt;
-        dz.d += (dd / m) * 0.5 * dt;
-      } else {
-        dz.col = clamp(target.col, 0, COLS - 1);
-        dz.fadeTo = target.floor;
-        dz.fade = 1;
-        dz.u = clamp(target.col < dz.col ? 0.9 : target.col > dz.col ? 0.1 : dz.u, 0.1, 0.9);
-        dz.d = 0.7;
-      }
-      return;
-    }
-
-    // Otherwise patrol her own floor.
-    const du = dz.tu - dz.u;
-    const dd = dz.td - dz.d;
-    const m = Math.hypot(du, dd);
-    if (m > 0.03) {
-      dz.u += (du / m) * 0.4 * dt;
-      dz.d += (dd / m) * 0.4 * dt;
     } else {
-      dz.tu = 0.15 + Math.random() * 0.7;
-      dz.td = 0.2 + Math.random() * 0.6;
+      // No one here: find a room with company and take the door.
+      let target = -1;
+      let bestN = 0;
+      for (const a of [dz.room - 1, dz.room + 1]) {
+        if (a < 0 || a >= this.roomViews.length) continue;
+        const n = this.enemies.filter((e) => e.alive && e.room === a).length;
+        if (n > bestN) {
+          bestN = n;
+          target = a;
+        }
+      }
+      if (target >= 0) {
+        const edgeU = target < dz.room ? 0.08 : 0.92;
+        const du = edgeU - dz.u;
+        const dd = 0.7 - dz.d;
+        const m = Math.hypot(du, dd);
+        if (m > 0.04) {
+          dz.u += (du / m) * 0.5 * dt;
+          dz.d += (dd / m) * 0.5 * dt;
+        } else {
+          dz.fadeTo = target;
+          dz.fade = 1;
+          dz.u = target < dz.room ? 0.9 : 0.1;
+          dz.d = 0.7;
+        }
+      } else {
+        dz.moving = true;
+        const du = dz.tu - dz.u;
+        const dd = dz.td - dz.d;
+        const m = Math.hypot(du, dd);
+        if (m > 0.03) {
+          dz.u += (du / m) * 0.4 * dt;
+          dz.d += (dd / m) * 0.4 * dt;
+        } else {
+          dz.tu = 0.15 + Math.random() * 0.7;
+          dz.td = 0.2 + Math.random() * 0.6;
+        }
+      }
+    }
+
+    const wp = this.roomPos(dz.room, dz.u, dz.d);
+    dz.wx = wp.x;
+    dz.wz = wp.z;
+    if (dz.sprite) {
+      dz.sprite.position.set(dz.wx, 16, dz.wz);
+      dz.sprite.material.opacity = dz.fadeTo >= 0 ? dz.fade : 1;
     }
   }
 
@@ -685,9 +1057,7 @@ export class SnipeJob {
       const q = this.queue[i];
       q.delay -= dt;
       if (q.delay <= 0) {
-        const col = Math.floor(Math.random() * COLS);
-        const floor = Math.floor(Math.random() * FLOORS);
-        this.spawnEnemy(q.kind, col, floor);
+        this.spawnEnemy(q.kind, Math.floor(Math.random() * this.roomViews.length));
         this.queue.splice(i, 1);
       }
     }
@@ -709,458 +1079,92 @@ export class SnipeJob {
     }
   }
 
-  private updateFx(dt: number) {
-    for (const t of this.tracers) t.t += dt;
-    this.tracers = this.tracers.filter((t) => t.t < t.max);
-    for (const b of this.bits) {
-      b.t += dt;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.vy += b.grav * dt;
-    }
-    this.bits = this.bits.filter((b) => b.t < b.max);
-    for (const t of this.texts) t.t += dt;
-    this.texts = this.texts.filter((t) => t.t < t.max);
-    for (const s of this.scars) s.t += dt;
-  }
-
-  private puff(x: number, y: number, n: number, color: string, speed: number): Bit[] {
-    const out: Bit[] = [];
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * TAU;
-      const v = speed * (0.4 + Math.random() * 0.8);
-      out.push({
-        x, y,
-        vx: Math.cos(a) * v, vy: Math.sin(a) * v - 30,
-        t: 0, max: 0.4 + Math.random() * 0.35,
-        size: 1.6 + Math.random() * 2.4, color, grav: 260,
-      });
-    }
-    return out;
-  }
-
-  private roomAt(x: number, y: number): { c: number; f: number; x: number; y: number; w: number; h: number } | null {
-    const p = this.proj(this.lastVw, this.lastVh);
-    let best: { c: number; f: number; x: number; y: number; w: number; h: number } | null = null;
-    for (let f = 0; f < FLOORS; f++) {
-      for (let c = 0; c < COLS; c++) {
-        const r = this.roomRect(c, f, p);
-        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
-          // Prefer the room whose front rect contains the point, nearest to front.
-          if (!best || f > best.f) best = { c, f, ...r };
-        }
+  private render() {
+    const r = this.renderer;
+    if (!r) return;
+    // Flicker the room lights — the house is old.
+    for (const v of this.roomViews) {
+      for (let i = 0; i < v.lights.length; i++) {
+        const ph = v.lightPhases[i];
+        v.lights[i].intensity = 1.7 + Math.sin(this.t * 2.4 + ph) * 0.14 + (Math.sin(this.t * 17 + ph) > 0.96 ? -0.4 : 0);
       }
     }
-    return best;
+    // Tracers as thin glowing boxes between their endpoints.
+    for (const tr of this.tracers) {
+      if (!tr.mesh) {
+        const mid = tr.a.clone().lerp(tr.b, 0.5);
+        const len = tr.a.distanceTo(tr.b);
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(len, tr.width * 1.4, tr.width * 1.4),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(tr.color), transparent: true }),
+        );
+        mesh.position.copy(mid);
+        mesh.lookAt(tr.b);
+        this.scene.add(mesh);
+        tr.mesh = mesh;
+      }
+      tr.mesh.material = tr.mesh.material as THREE.Material & { opacity: number };
+      (tr.mesh.material as THREE.Material & { opacity: number }).opacity = 1 - tr.t / tr.max;
+    }
+    this.tracers = this.tracers.filter((tr) => {
+      if (tr.t < tr.max) return true;
+      if (tr.mesh) this.scene.remove(tr.mesh);
+      return false;
+    });
+    r.render(this.scene, this.camera);
   }
 
-  /** Where the rifle barrel points from — bottom right, toward the crosshair. */
-  private muzzlePoint() {
-    const vw = this.lastVw;
-    const vh = this.lastVh;
-    const ax = vw * 0.76;
-    const ay = vh + 26;
-    const a = Math.atan2(this.input.py - ay, this.input.px - ax);
-    const len = Math.hypot(this.input.px - ax, this.input.py - ay) * 0.62 + 120;
-    const rec = this.recoil * 26;
-    return { x: ax + Math.cos(a) * (len - rec), y: ay + Math.sin(a) * (len - rec), a };
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.renderer?.dispose();
   }
 
   // --------------------------------------------------------------------------
-  // draw
+  // 2D overlay — rifle, crosshair, HUD (drawn on the main canvas over the 3D)
   // --------------------------------------------------------------------------
 
   private lastVw = 1280;
   private lastVh = 720;
 
   draw(ctx: CanvasRenderingContext2D, vw: number, vh: number) {
-    this.lastVw = vw;
-    this.lastVh = vh;
+    this.resize(vw, vh);
     const t = this.t;
-    const p = this.proj(vw, vh);
 
-    // Parallax: the whole tower breathes with the pointer.
-    const px = (this.input.px / vw - 0.5) * -16 + Math.sin(t * 0.13) * 5;
-    const py = (this.input.py / vh - 0.5) * -9 + Math.cos(t * 0.11) * 3;
-    const shx = (Math.random() - 0.5) * this.shake;
-    const shy = (Math.random() - 0.5) * this.shake;
+    // Hurt vignette.
+    if (this.hurtFlash > 0) {
+      const g = ctx.createRadialGradient(vw / 2, vh / 2, vh * 0.3, vw / 2, vh / 2, vh * 0.75);
+      g.addColorStop(0, 'rgba(141,31,36,0)');
+      g.addColorStop(1, `rgba(141,31,36,${0.5 * this.hurtFlash})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, vw, vh);
+    }
 
-    ctx.save();
-    ctx.translate(px + shx, py + shy);
+    // Daisy's own sprite — the canvas one is only made once, at construction.
+    if (!this.daisy.sprite) this.daisy.sprite = this.spriteFor('corgi', null, 'none');
+    {
+      const dz = this.daisy;
+      const wp = this.roomPos(dz.room, dz.u, dz.d);
+      dz.wx = wp.x;
+      dz.wz = wp.z;
+      this.daisy.sprite.position.set(dz.wx, 15, dz.wz);
+      (this.daisy.sprite.material as THREE.SpriteMaterial).opacity = dz.fadeTo >= 0 ? dz.fade : 1;
+      if (!this.scene.getObjectById(this.daisy.sprite.id)) this.scene.add(this.daisy.sprite);
+    }
 
-    this.drawSky(ctx, vw, vh, t);
-    this.drawStreet(ctx, vw, vh, p, t);
-    this.drawTower(ctx, p, t);
-
-    ctx.restore();
-
-    // Screen-space bits that should not parallax: the rifle, the crosshair, HUD.
     this.drawRifle(ctx, vw, vh);
-    this.drawFxScreen(ctx);
     this.drawHud(ctx, vw, vh, t);
   }
 
-  private drawSky(ctx: CanvasRenderingContext2D, vw: number, vh: number, t: number) {
-    const g = ctx.createLinearGradient(0, 0, 0, vh);
-    g.addColorStop(0, '#070912');
-    g.addColorStop(0.55, '#0d1120');
-    g.addColorStop(1, '#151a2c');
-    ctx.fillStyle = g;
-    ctx.fillRect(-40, -40, vw + 80, vh + 80);
-
-    for (const s of this.stars) {
-      const a = 0.35 + Math.sin(t * 1.4 + s.tw) * 0.3;
-      ctx.fillStyle = `rgba(230,236,255,${clamp(a, 0.08, 0.8)})`;
-      ctx.fillRect(s.x * vw, s.y * vh, s.s, s.s);
-    }
-
-    // Moon.
-    const mx = vw * 0.82;
-    const my = vh * 0.14;
-    const mg = ctx.createRadialGradient(mx, my, 4, mx, my, 90);
-    mg.addColorStop(0, 'rgba(240,238,220,0.9)');
-    mg.addColorStop(0.25, 'rgba(240,238,220,0.25)');
-    mg.addColorStop(1, 'rgba(240,238,220,0)');
-    ctx.fillStyle = mg;
-    ctx.beginPath();
-    ctx.arc(mx, my, 90, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = '#ece8d8';
-    ctx.beginPath();
-    ctx.arc(mx, my, 17, 0, TAU);
-    ctx.fill();
-
-    // Distant skyline.
-    const groundY = vh * 0.86;
-    for (const b of this.skyline) {
-      const bx = b.x * vw;
-      const bw = b.w * vw;
-      const bh = b.h * vh;
-      ctx.fillStyle = '#0c0f1c';
-      ctx.fillRect(bx, groundY - bh, bw, bh);
-      ctx.fillStyle = 'rgba(232,181,74,0.5)';
-      const cols = Math.max(1, Math.floor(bw / 14));
-      const rows = Math.max(1, Math.floor(bh / 18));
-      for (let i = 0; i < b.lit.length && i < cols * rows; i++) {
-        const c = i % cols;
-        const r = Math.floor(i / cols);
-        ctx.fillRect(bx + 4 + c * (bw / cols), groundY - bh + 6 + r * (bh / rows), 3, 4);
-      }
-    }
-  }
-
-  private drawStreet(ctx: CanvasRenderingContext2D, vw: number, vh: number, p: ReturnType<SnipeJob['proj']>, t: number) {
-    const gy = p.oy + p.bh;
-    const g = ctx.createLinearGradient(0, gy, 0, vh + 40);
-    g.addColorStop(0, '#191521');
-    g.addColorStop(1, '#0a0810');
-    ctx.fillStyle = g;
-    ctx.fillRect(-40, gy, vw + 80, vh - gy + 80);
-
-    // Wet-street light pools under the lamps.
-    for (let i = 0; i < 3; i++) {
-      const lx = vw * (0.16 + i * 0.34);
-      const lg = ctx.createRadialGradient(lx, gy + 26, 4, lx, gy + 26, 120);
-      lg.addColorStop(0, 'rgba(255,207,144,0.16)');
-      lg.addColorStop(1, 'rgba(255,207,144,0)');
-      ctx.fillStyle = lg;
-      ctx.beginPath();
-      ctx.ellipse(lx, gy + 30, 130, 34, 0, 0, TAU);
-      ctx.fill();
-      // Lamp posts.
-      ctx.strokeStyle = '#241f2e';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(lx, gy + 26);
-      ctx.lineTo(lx, gy - 46);
-      ctx.stroke();
-      ctx.fillStyle = `rgba(255,220,160,${0.8 + Math.sin(t * 9 + i * 3) * 0.1})`;
-      ctx.beginPath();
-      ctx.arc(lx, gy - 50, 4.4, 0, TAU);
-      ctx.fill();
-    }
-  }
-
-  private drawTower(ctx: CanvasRenderingContext2D, p: ReturnType<SnipeJob['proj']>, t: number) {
-    const biome = BIOMES[0];
-    const wall = biome.wall;
-    const wood = biome.wood;
-
-    // Roof cornice + sign.
-    const topY = p.oy;
-    ctx.fillStyle = '#241f2b';
-    ctx.fillRect(p.ox - 18, topY - 26, p.bw + 36, 30);
-    ctx.fillStyle = wall;
-    ctx.fillRect(p.ox - 10, topY - 8, p.bw + 20, 10);
-    // Sign.
-    const signGlow = 0.75 + Math.sin(t * 2.2) * 0.1 + (Math.sin(t * 17.3) > 0.96 ? -0.3 : 0);
-    ctx.save();
-    ctx.font = '700 21px ui-monospace, Menlo, Consolas, monospace';
-    ctx.textAlign = 'center';
-    ctx.shadowColor = biome.accent;
-    ctx.shadowBlur = 22 * signGlow;
-    ctx.fillStyle = `rgba(255,214,140,${signGlow})`;
-    ctx.letterSpacing = '7px';
-    ctx.fillText('THE CONTINENTAL', p.ox + p.bw / 2, topY - 40);
-    ctx.letterSpacing = '0px';
-    ctx.restore();
-
-    // Room shells, back walls first (painter's order: top floors, then down).
-    for (let f = 0; f < FLOORS; f++) {
-      for (let c = 0; c < COLS; c++) {
-        this.drawRoomShell(ctx, c, f, p, wall, wood, t);
-      }
-    }
-
-    // Actors, y-sorted so front rooms overlap back ones correctly.
-    type Item = { y: number; draw: () => void };
-    const items: Item[] = [];
-
-    for (const e of this.enemies) {
-      const fp = this.footPoint(e.col, e.floor, e.u, e.d, p);
-      const scale = p.s * 1.5 * fp.k * (e.kind === 'brute' ? 1.25 : 1);
-      e.sx = fp.x;
-      e.sy = fp.y;
-      const bodyH = 46 * scale;
-      e.cx = fp.x;
-      e.cy = fp.y - bodyH * 0.52;
-      e.cr = Math.max(13, bodyH * 0.42);
-      if (!e.alive && e.deathT >= 1) {
-        items.push({
-          y: fp.y,
-          draw: () => {
-            ctx.save();
-            ctx.translate(fp.x, fp.y);
-            ctx.scale(scale, scale);
-            drawCorpse(ctx, { x: 0, y: 0, dir: Math.PI / 2, r: 13, suit: e.suit, kind: e.kind, scale: 1, gun: e.weapon !== 'none' });
-            ctx.restore();
-          },
-        });
-        continue;
-      }
-      items.push({
-        y: fp.y,
-        draw: () => {
-          const moving = e.state === 'walk' || e.state === 'enter';
-          drawHumanoid(ctx, {
-            x: fp.x, y: fp.y - bodyH * 0.34, aim: Math.PI / 2, face: Math.PI / 2,
-            r: 13, suit: e.suit,
-            blood: clamp(1 - e.hp / e.maxHp, 0, 1) * 0.8,
-            kind: e.kind,
-            gun: e.weapon,
-            firing: e.state === 'aim' ? clamp(1 - e.t, 0, 1) * 0.5 : 0,
-            walkPhase: e.walkPhase,
-            moving,
-            flash: e.hitFlash,
-            dead: e.alive ? 0 : e.deathT,
-            rim: '#cfe0ff',
-            scale,
-            shadow: true,
-          });
-          // Aim tell: they have spotted you.
-          if (e.state === 'aim') {
-            ctx.save();
-            ctx.globalAlpha = 0.5 + Math.sin(t * 22) * 0.2;
-            ctx.strokeStyle = e.kind === 'sniper' ? '#ff5a5a' : '#ffb05a';
-            ctx.lineWidth = 1.6;
-            ctx.setLineDash(e.kind === 'sniper' ? [7, 5] : []);
-            ctx.beginPath();
-            ctx.moveTo(e.cx, e.cy);
-            ctx.lineTo(this.input.px, this.input.py);
-            ctx.stroke();
-            ctx.restore();
-          }
-        },
-      });
-    }
-
-    // Daisy.
-    {
-      const dz = this.daisy;
-      const fp = this.footPoint(dz.col, dz.floor, dz.u, dz.d, p);
-      dz.sx = fp.x;
-      dz.sy = fp.y;
-      const scale = p.s * 1.5 * fp.k;
-      const alpha = dz.fadeTo >= 0 ? dz.fade : 1;
-      items.push({
-        y: fp.y + 0.5,
-        draw: () => {
-          ctx.save();
-          ctx.globalAlpha = alpha;
-          ctx.translate(fp.x, fp.y - 10 * scale);
-          ctx.scale(scale, scale);
-          drawCorgi(ctx, 0, 0, Math.PI / 2 + Math.sin(dz.t * 3) * 0.2, dz.t, dz.moving);
-          ctx.restore();
-          // A little name tag so you never lose her.
-          if (alpha > 0.5) {
-            ctx.save();
-            ctx.globalAlpha = 0.55 * alpha;
-            ctx.font = '700 9px ui-monospace, Menlo, monospace';
-            ctx.textAlign = 'center';
-            ctx.fillStyle = '#ff9ab8';
-            ctx.fillText('DAISY', fp.x, fp.y + 12 * scale);
-            ctx.restore();
-          }
-        },
-      });
-    }
-
-    items.sort((a, b) => a.y - b.y);
-    for (const it of items) it.draw();
-
-    // Front frame last: slabs and pilasters occlude room edges, which is what
-    // sells the "looking into boxes" read.
-    this.drawFrame(ctx, p, wall);
-
-    // Scars from missed shots.
-    ctx.save();
-    for (const s of this.scars) {
-      const r = this.roomRect(s.col, s.floor, p);
-      const bx = lerp(r.x + s.u * r.w, p.vpx, DEPTH);
-      const by = lerp(r.y + r.h * 0.55, p.vpy, DEPTH);
-      ctx.fillStyle = 'rgba(20,16,14,0.75)';
-      ctx.beginPath();
-      ctx.arc(bx, by, 2.6, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(240,230,210,0.2)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(bx, by, 5, 0, TAU);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  private drawRoomShell(
-    ctx: CanvasRenderingContext2D, c: number, f: number,
-    p: ReturnType<SnipeJob['proj']>, wall: string, wood: string, t: number,
-  ) {
-    const r = this.roomRect(c, f, p);
-    // Back rect: every corner lerped toward the vanishing point.
-    const bl = { x: lerp(r.x, p.vpx, DEPTH), y: lerp(r.y, p.vpy, DEPTH) };
-    const br = { x: lerp(r.x + r.w, p.vpx, DEPTH), y: lerp(r.y, p.vpy, DEPTH) };
-    const btl = { x: lerp(r.x, p.vpx, DEPTH), y: lerp(r.y + r.h, p.vpy, DEPTH) };
-    const btr = { x: lerp(r.x + r.w, p.vpx, DEPTH), y: lerp(r.y + r.h, p.vpy, DEPTH) };
-
-    const quad = (a: { x: number; y: number }[], fill: string) => {
-      ctx.beginPath();
-      ctx.moveTo(a[0].x, a[0].y);
-      for (let i = 1; i < a.length; i++) ctx.lineTo(a[i].x, a[i].y);
-      ctx.closePath();
-      ctx.fillStyle = fill;
-      ctx.fill();
-    };
-
-    const seed = (c * 31 + f * 17) % 7;
-    const warm = seed % 3 === 0;
-    const litA = warm ? 'rgba(255,214,150,1)' : 'rgba(214,226,255,1)';
-
-    // Back wall, lit from within.
-    const bg = ctx.createLinearGradient(0, bl.y, 0, btr.y);
-    bg.addColorStop(0, shade(wall, warm ? 0.62 : 0.55));
-    bg.addColorStop(1, shade(wall, 0.4));
-    quad([bl, br, btr, btl], '#000');
-    ctx.save();
-    ctx.globalAlpha = 0.9;
-    quad([bl, br, btr, btl], bg as unknown as string);
-    ctx.restore();
-    // Warm pool of light on the back wall.
-    const lg = ctx.createRadialGradient(
-      (bl.x + br.x) / 2, (bl.y + btr.y) / 2, 4,
-      (bl.x + br.x) / 2, (bl.y + btr.y) / 2, r.w * 0.55,
-    );
-    const flick = 0.86 + Math.sin(t * 2.4 + this.flicker[(c + f * COLS) % this.flicker.length]) * 0.08;
-    lg.addColorStop(0, withA(litA, 0.34 * flick));
-    lg.addColorStop(1, withA(litA, 0));
-    quad([bl, br, btr, btl], lg as unknown as string);
-
-    // Side walls, ceiling, floor — darker the further from the light.
-    quad([{ x: r.x, y: r.y }, bl, btl, { x: r.x, y: r.y + r.h }], shade(wall, 0.34));
-    quad([{ x: r.x + r.w, y: r.y }, br, btr, { x: r.x + r.w, y: r.y + r.h }], shade(wall, 0.3));
-    quad([{ x: r.x, y: r.y }, { x: r.x + r.w, y: r.y }, br, bl], shade(wall, 0.26));
-    // Floor: wood with a sheen.
-    const fg = ctx.createLinearGradient(0, btl.y, 0, r.y + r.h);
-    fg.addColorStop(0, shade(wood, 0.5));
-    fg.addColorStop(1, shade(wood, 0.85));
-    quad([bl, br, btr, btl], fg as unknown as string);
-    // Floor boards.
-    ctx.save();
-    ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 4; i++) {
-      const u = i / 4;
-      ctx.beginPath();
-      ctx.moveTo(lerp(r.x + u * r.w, bl.x + u * (br.x - bl.x), 1), r.y + r.h);
-      ctx.lineTo(lerp(bl.x, br.x, u), lerp(bl.y, btr.y, u));
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Baseboard line where floor meets back wall.
-    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(bl.x, bl.y);
-    ctx.lineTo(br.x, br.y);
-    ctx.stroke();
-
-    // A rug or furniture silhouette in some rooms, so they are not empty boxes.
-    if (seed % 2 === 0) {
-      ctx.save();
-      ctx.globalAlpha = 0.5;
-      ctx.fillStyle = shade(biomeAccent(c, f), 0.5);
-      const rw = r.w * 0.4;
-      const rh = (btr.y - bl.y) * 0.2;
-      ctx.beginPath();
-      ctx.ellipse(lerp(r.x + r.w / 2, p.vpx, DEPTH * 0.6), lerp(r.y + r.h, bl.y, 0.45), rw / 2, rh / 2, 0, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  private drawFrame(ctx: CanvasRenderingContext2D, p: ReturnType<SnipeJob['proj']>, wall: string) {
-    ctx.save();
-    // Pilasters between columns and slabs between floors.
-    ctx.fillStyle = shade(wall, 0.42);
-    for (let c = 0; c <= COLS; c++) {
-      const x = p.ox + c * RW * p.s;
-      ctx.fillRect(x - 4, p.oy - 6, 8, p.bh + 12);
-    }
-    for (let f = 0; f <= FLOORS; f++) {
-      const y = p.oy + f * RH * p.s;
-      ctx.fillRect(p.ox - 10, y - 4, p.bw + 20, 8);
-    }
-    // Highlight edges so the grid reads as architecture.
-    ctx.strokeStyle = 'rgba(255,230,180,0.14)';
-    ctx.lineWidth = 1;
-    for (let f = 0; f <= FLOORS; f++) {
-      const y = p.oy + f * RH * p.s;
-      ctx.beginPath();
-      ctx.moveTo(p.ox - 10, y - 4.5);
-      ctx.lineTo(p.ox + p.bw + 10, y - 4.5);
-      ctx.stroke();
-    }
-    // Entrance at street level.
-    const ex = p.ox + p.bw / 2;
-    const ey = p.oy + p.bh;
-    ctx.fillStyle = '#171320';
-    ctx.fillRect(ex - 34, ey - 2, 68, 26);
-    ctx.fillStyle = 'rgba(255,214,150,0.5)';
-    ctx.fillRect(ex - 26, ey + 2, 52, 18);
-    ctx.fillStyle = '#241f2b';
-    ctx.fillRect(ex - 40, ey - 10, 80, 9);
-    ctx.restore();
-  }
-
   private drawRifle(ctx: CanvasRenderingContext2D, vw: number, vh: number) {
-    const m = this.muzzlePoint();
     const ax = vw * 0.76;
     const ay = vh + 26;
+    const a = Math.atan2(this.input.py - ay, this.input.px - ax);
     ctx.save();
     ctx.translate(ax, ay);
-    ctx.rotate(m.a);
+    ctx.rotate(a);
     const rec = this.recoil * 10;
-    // Stock + barrel, silhouette style.
     ctx.fillStyle = '#191621';
     ctx.beginPath();
     ctx.moveTo(-30 - rec, -13);
@@ -1172,14 +1176,12 @@ export class SnipeJob {
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = '#2c2738';
-    ctx.fillRect(60 - rec, -12, 26, 6); // scope
-    // Bolt cycling.
+    ctx.fillRect(60 - rec, -12, 26, 6);
     if (this.boltT > 0) {
       const k = Math.sin((1 - this.boltT / BOLT_T) * Math.PI);
       ctx.fillStyle = '#4a4358';
       ctx.fillRect(30 - rec + k * 18, -4, 16, 8);
     }
-    // Muzzle flash.
     if (this.recoil > 0.55) {
       ctx.globalCompositeOperation = 'lighter';
       const fg = ctx.createRadialGradient(214 - rec, 0, 2, 214 - rec, 0, 46);
@@ -1192,51 +1194,6 @@ export class SnipeJob {
       ctx.fill();
     }
     ctx.restore();
-  }
-
-  private drawFxScreen(ctx: CanvasRenderingContext2D) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.lineCap = 'round';
-    for (const t of this.tracers) {
-      const k = 1 - t.t / t.max;
-      ctx.globalAlpha = k;
-      ctx.strokeStyle = t.color;
-      ctx.lineWidth = t.width * k + 0.6;
-      ctx.beginPath();
-      ctx.moveTo(t.x0, t.y0);
-      ctx.lineTo(lerp(t.x0, t.x1, Math.min(1, t.t / t.max + 0.35)), lerp(t.y0, t.y1, Math.min(1, t.t / t.max + 0.35)));
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    for (const b of this.bits) {
-      const k = 1 - b.t / b.max;
-      ctx.save();
-      ctx.globalAlpha = k;
-      ctx.fillStyle = b.color;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.size * k + 0.4, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    for (const t of this.texts) {
-      const k = 1 - t.t / t.max;
-      this.text(ctx, t.str, t.x, t.y - t.t * 34, { size: t.size, color: t.color, align: 'center', alpha: k });
-    }
-
-    // Hurt vignette.
-    if (this.hurtFlash > 0) {
-      const g = ctx.createRadialGradient(
-        this.lastVw / 2, this.lastVh / 2, this.lastVh * 0.3,
-        this.lastVw / 2, this.lastVh / 2, this.lastVh * 0.75,
-      );
-      g.addColorStop(0, 'rgba(141,31,36,0)');
-      g.addColorStop(1, `rgba(141,31,36,${0.5 * this.hurtFlash})`);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, this.lastVw, this.lastVh);
-    }
   }
 
   private drawHud(ctx: CanvasRenderingContext2D, vw: number, vh: number, t: number) {
@@ -1271,7 +1228,6 @@ export class SnipeJob {
     }
     ctx.restore();
 
-    // --- top left: the tracker ---
     this.text(ctx, 'THE TRACKER', 26, 38, { size: 12, color: '#9aa0ad', spacing: '2px' });
     for (let i = 0; i < this.maxHp; i++) {
       const x = 26 + i * 20;
@@ -1280,15 +1236,9 @@ export class SnipeJob {
       ctx.rotate(Math.PI / 4);
       ctx.fillStyle = i < this.hp ? '#8d1f24' : 'rgba(244,242,234,0.14)';
       ctx.fillRect(-6, -6, 12, 12);
-      if (i < this.hp) {
-        ctx.strokeStyle = 'rgba(255,180,180,0.5)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(-6, -6, 12, 12);
-      }
       ctx.restore();
     }
 
-    // --- top right: score ---
     this.text(ctx, `SCORE ${this.score}`, vw - 26, 38, { size: 15, color: '#f2d98a', align: 'right', spacing: '1px' });
     this.text(ctx, `BEST ${this.best}  ·  WAVE ${Math.min(this.waveIndex + 1, WAVES.length)}/${WAVES.length}  ·  KILLS ${this.kills}`, vw - 26, 60, {
       size: 11, color: '#9aa0ad', align: 'right', spacing: '1px',
@@ -1297,14 +1247,12 @@ export class SnipeJob {
       this.text(ctx, `GUN KATA ×${this.combo}`, vw - 26, 84, { size: 14, color: '#ff7a5a', align: 'right', spacing: '2px', alpha: clamp(this.comboT, 0, 1) });
     }
 
-    // --- bottom: magazine ---
     const mw = MAG * 16;
     const mx = vw / 2 - mw / 2;
     for (let i = 0; i < MAG; i++) {
-      const x = mx + i * 16;
       ctx.save();
       ctx.fillStyle = i < this.mag ? '#e8b54a' : 'rgba(244,242,234,0.13)';
-      ctx.fillRect(x, vh - 40, 10, 20);
+      ctx.fillRect(mx + i * 16, vh - 40, 10, 20);
       ctx.restore();
     }
     if (this.reloadT > 0) {
@@ -1317,7 +1265,6 @@ export class SnipeJob {
     this.text(ctx, 'DAISY IS INSIDE', 26, vh - 24, { size: 10, color: '#ff9ab8', spacing: '2px', alpha: 0.75 });
     this.text(ctx, 'ESC — BACK TO THE LOBBY', vw - 26, vh - 24, { size: 10, color: '#6b6f7d', align: 'right', spacing: '2px' });
 
-    // Banner.
     if (this.banner) {
       const b = this.banner;
       const k = clamp(b.t / b.max, 0, 1);
@@ -1329,18 +1276,18 @@ export class SnipeJob {
       ctx.restore();
     }
 
-    // End cards.
     if (this.phase === 'over' || this.phase === 'done') {
       const done = this.phase === 'done';
-      this.veil(ctx, vw, vh, 0.72);
-      const k = clamp(this.phaseT / 0.6, 0, 1);
       ctx.save();
+      ctx.fillStyle = 'rgba(6,7,11,0.72)';
+      ctx.fillRect(0, 0, vw, vh);
+      const k = clamp(this.phaseT / 0.6, 0, 1);
       ctx.globalAlpha = k;
       this.text(ctx, done ? 'JOB COMPLETE' : 'THE JOB BIT BACK', vw / 2, vh / 2 - 92, {
         size: 44, color: done ? '#f2d98a' : '#f4f2ea', align: 'center', spacing: '7px',
       });
-      this.text(ctx, done ? 'the Continental is quiet again' : 'they got the tracker', vw / 2, vh / 2 - 60, {
-        size: 13, color: done ? '#8d1f24' : '#8d1f24', align: 'center', spacing: '3px',
+      this.text(ctx, done ? 'the night is filed and forgotten' : 'they got the tracker', vw / 2, vh / 2 - 60, {
+        size: 13, color: '#8d1f24', align: 'center', spacing: '3px',
       });
       const rows: [string, string][] = [
         ['SCORE', String(this.score)],
@@ -1365,13 +1312,6 @@ export class SnipeJob {
     }
   }
 
-  private veil(ctx: CanvasRenderingContext2D, vw: number, vh: number, a: number) {
-    ctx.save();
-    ctx.fillStyle = `rgba(6,7,11,${a})`;
-    ctx.fillRect(0, 0, vw, vh);
-    ctx.restore();
-  }
-
   private text(
     ctx: CanvasRenderingContext2D, str: string, x: number, y: number,
     opts: { size?: number; color?: string; align?: CanvasTextAlign; weight?: string; spacing?: string; alpha?: number } = {},
@@ -1389,24 +1329,4 @@ export class SnipeJob {
     if (opts.spacing) (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px';
     ctx.restore();
   }
-}
-
-// --- small colour helpers -----------------------------------------------------
-
-function shade(hex: string, k: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const r = Math.round(clamp(((n >> 16) & 255) * k, 0, 255));
-  const g = Math.round(clamp(((n >> 8) & 255) * k, 0, 255));
-  const b = Math.round(clamp((n & 255) * k, 0, 255));
-  return `rgb(${r},${g},${b})`;
-}
-
-function withA(hex: string, a: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-}
-
-function biomeAccent(c: number, f: number): string {
-  const accents = ['#5a4130', '#6e3636', '#3f5a45', '#8a6a3a'];
-  return accents[(c + f) % accents.length];
 }

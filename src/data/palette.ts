@@ -177,6 +177,10 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     kind: 'winston', hp: 760, speed: 145, r: 18, damage: 20, weapon: 'pistol',
     preferred: 280, scoreVal: 1900, fireCd: 1.6, tell: 0.5, seeRange: 1500, fov: 1.05, name: 'WINSTON',
   },
+  ronin: {
+    kind: 'ronin', hp: 330, speed: 195, r: 18, damage: 24, weapon: 'none',
+    preferred: 70, scoreVal: 950, fireCd: 1.7, tell: 0.38, seeRange: 950, fov: 1.0, name: 'THE RONIN',
+  },
 };
 
 /**
@@ -217,8 +221,20 @@ export function costOf(kind: EnemyKind): number {
     case 'shield': return 3;
     case 'sniper': return 2.6;
     case 'brute': return 5;
+    case 'ronin': return 8;
     case 'boss': return 20;
     case 'kane': return 18;
     case 'winston': return 18;
   }
+}
+
+export const BOSS_EVERY = 5;
+
+/**
+ * The Ronin's contract. His first appearance is always one room before the
+ * Cleaner — he wants a word with the man who does the cleaning — and after
+ * that he is in and out of the room like the weather: fifty percent.
+ */
+export function wantsRonin(index: number, roll = Math.random): boolean {
+  return (index + 1) % BOSS_EVERY === BOSS_EVERY - 1 || roll() < 0.5;
 }
