@@ -89,6 +89,8 @@ export class Game {
   snipe: SnipeJob | null = null;
   /** Title menu: 0 = the run, 1 = the job. */
   menuIndex = 0;
+  /** Which title button the pointer is over, for hover styling. -1 = none. */
+  menuHover = -1;
 
   // --- run ------------------------------------------------------------------
   seed = 1;
@@ -348,16 +350,37 @@ export class Game {
       nav ||
       this.input.wasPressed('Digit1') || this.input.wasPressed('Digit2') || this.input.wasPressed('Digit3') ||
       this.input.wasPressed('KeyM') || this.input.wasPressed('KeyJ');
-    if (!quiet && (this.input.wasPressed('Enter') || this.input.anyPressed() || this.input.btn('fire'))) {
-      if (this.menuIndex === 1 || this.input.wasPressed('KeyJ')) {
-        this.startSnipe();
-      } else {
-        this.state = 'playing';
-        this.audio.resume();
-        this.audio.startMusic();
-        this.audio.ui();
-        this.banner = { title: `ROOM 1`, sub: this.room.name, t: 2.2, max: 2.2 };
+
+    // The buttons: the pointer hovers one, and a click or tap picks it outright.
+    const btns = this.titleButtons();
+    this.menuHover = -1;
+    for (let i = 0; i < btns.length; i++) {
+      const b = btns[i];
+      if (this.input.px >= b.x && this.input.px <= b.x + b.w && this.input.py >= b.y && this.input.py <= b.y + b.h) {
+        this.menuHover = i;
       }
+    }
+    let pick = -1;
+    if (this.input.wasPressed('KeyJ')) {
+      pick = 1;
+    } else if (this.menuHover >= 0 && (this.input.wasPressed('Mouse0') || this.input.tapped)) {
+      pick = this.menuHover;
+    } else if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) {
+      pick = this.menuIndex;
+    } else if (!quiet && (this.input.anyPressed() || this.input.btn('fire'))) {
+      pick = this.menuIndex;
+    }
+    if (pick < 0) return;
+
+    this.menuIndex = pick;
+    this.audio.ui();
+    if (pick === 1) {
+      this.startSnipe();
+    } else {
+      this.state = 'playing';
+      this.audio.resume();
+      this.audio.startMusic();
+      this.banner = { title: `ROOM 1`, sub: this.room.name, t: 2.2, max: 2.2 };
     }
   }
 
@@ -759,12 +782,13 @@ export class Game {
       this.audio.melee();
     }
 
-    // Fire. Rate of fire paces every weapon, so holding the trigger is always
-    // allowed — clicking per shot just made the pistol feel like a chore.
+    // Fire. Automatic guns run on the hold. Everything else is one click, one
+    // shot — holding the button down does not fan the hammer.
     const firingNow = this.input.btn('fire');
-    const edge = firingNow && !this.firePrev;
+    const clickEdge = this.input.wasPressed('Mouse0');
+    const edge = st.auto ? firingNow : clickEdge || (firingNow && !this.firePrev);
     this.firePrev = firingNow;
-    const canFire = st.auto ? firingNow : firingNow || edge;
+    const canFire = edge || (firingNow && st.auto);
     if (canFire && p.fireCd <= 0 && p.reloadT <= 0 && p.meleeT <= 0) {
       if (ws.mag > 0) this.fire(st);
       else if (ws.reserve > 0) this.startReload();
@@ -776,27 +800,37 @@ export class Game {
   }
 
   /**
-   * Somebody fired. Every ear in the room turns toward it — and the ones who
-   * were already unsure come to check it out.
+   * Somebody fired. Every ear in the room turns toward it — but each enemy is
+   * alerted only ONCE per noise. He walks to where the shot was fired, then
+   * looks around until he finds you; a second shot from the same spot does not
+   * re-alert him. Only seeing you, or a genuinely new noise, starts him again.
    */
   private makeNoise(x: number, y: number, loud: number) {
     this.fx.ring(x, y, 30 + loud * 26, 'rgba(215,220,232,0.8)', 0.3);
     for (const e of this.enemies) {
-      if (!e.alive) continue;
+      if (!e.alive || e.stun > 0) continue;
       const d = Math.hypot(e.x - x, e.y - y);
       const reach = this.noiseReach(e) * (loud > 0.8 ? 1.15 : 1);
       if (d > reach) continue;
+      // One alert per noise: already chasing THIS shot? Leave him to it.
+      if (e.noiseAlerted && Math.hypot(e.noiseX - x, e.noiseY - y) < 160) continue;
+      e.noiseAlerted = true;
+      e.noiseX = x;
+      e.noiseY = y;
       e.lastSeenX = x + (Math.random() - 0.5) * 30;
       e.lastSeenY = y + (Math.random() - 0.5) * 30;
-      if (e.kind === 'kane' && e.stun <= 0) {
+      if (e.kind === 'kane' && e.state !== 'telegraph') {
         // He heard it. He knows where you are.
         e.lastSeenX = x;
         e.lastSeenY = y;
-        if (e.state !== 'telegraph') e.state = 'seek';
-      } else if ((e.state === 'patrol' || e.state === 'search' || d > 360) && e.stun <= 0) {
+        e.state = 'seek';
+      } else if (e.state !== 'seek' && e.state !== 'telegraph' && e.state !== 'enter') {
+        // Not already fighting: go and look where the shot came from.
         e.state = 'search';
-        e.searchT = Math.max(e.searchT, 2.2);
+        e.searchT = 4.2;
         e.scanT = 0;
+        e.scanDir = Math.random() < 0.5 ? -1 : 1;
+        this.fx.text(e.x, e.y - e.r * 2.8, '!', '#e8b54a', 15);
       }
     }
   }
@@ -988,6 +1022,10 @@ export class Game {
       auxCd: kind === 'boss' ? 3.2 : 2,
       launchedCd: 0,
       hearCd: 0,
+      noiseAlerted: false,
+      noiseX: x,
+      noiseY: y,
+      scanDir: Math.random() < 0.5 ? -1 : 1,
       lastSeenX: x,
       lastSeenY: y,
       loseT: 0,
@@ -1123,6 +1161,12 @@ export class Game {
     // Sight has a range, walls get a say, and his vision is a cone — what
     // happens behind him does not count. Kane has no eyes at all; he hears.
     const sees = this.canSee(e);
+    // Where he heads: at you, if he can see you. At the last place he saw or
+    // heard you, if not — nobody charges straight at a ghost.
+    const tgtX = sees ? p.x : e.lastSeenX;
+    const tgtY = sees ? p.y : e.lastSeenY;
+    const tgtD = Math.hypot(tgtX - e.x, tgtY - e.y);
+    const tgtA = angleTo(e.x, e.y, tgtX, tgtY);
     if (sees) {
       if (e.state !== 'seek' && e.state !== 'telegraph') {
         this.fx.text(e.x, e.y - e.r * 2.8, '!', '#ffd36a', 19);
@@ -1131,6 +1175,9 @@ export class Game {
       e.lastSeenX = p.x;
       e.lastSeenY = p.y;
       e.loseT = 0;
+      // He has seen you: the noise that woke him is old news. A fresh shot
+      // can alert him all over again once this fight ends.
+      e.noiseAlerted = false;
     }
     // Footsteps. Crouched, you are furniture. Walking, the room hears you —
     // and Kane, who has never needed eyes, hears you from further than anyone.
@@ -1154,8 +1201,9 @@ export class Game {
     if (e.spotT > 0) e.spotT -= dt;
 
     if (e.state === 'seek' || e.state === 'telegraph') {
-      // Kane aims by sound, not by sight. Everyone else aims at you.
-      const aimAt = this.soundDir(e) ?? toP;
+      // Kane aims by sound, not by sight. Everyone else aims at you — or,
+      // with no eyes on you, at the last place they had you.
+      const aimAt = this.soundDir(e) ?? (sees ? toP : tgtA);
       e.aim = approachAngle(e.aim, aimAt, 5 * (0.7 + this.playerNoise * 0.3) * dt);
       e.face = dampAngle(e.face, aimAt, 7, dt);
     }
@@ -1233,7 +1281,14 @@ export class Game {
       }
 
       const want = e.preferred;
-      if (e.kind === 'rusher' || e.kind === 'brute') {
+      if (!sees) {
+        // No eyes on you: he goes to where you were last seen or heard — not
+        // through walls to wherever you happen to be right now.
+        if (tgtD > 26) {
+          mvx = Math.cos(tgtA);
+          mvy = Math.sin(tgtA);
+        }
+      } else if (e.kind === 'rusher' || e.kind === 'brute') {
         if (dToP > want) {
           mvx = Math.cos(toP);
           mvy = Math.sin(toP);
@@ -1303,6 +1358,7 @@ export class Game {
           e.state = 'search';
           e.searchT = 3.4;
           e.scanT = 0;
+          e.scanDir = Math.random() < 0.5 ? -1 : 1;
           this.fx.text(e.x, e.y - e.r * 2.8, '?', '#9aa0ad', 17);
         }
       }
@@ -1331,13 +1387,15 @@ export class Game {
       } else {
         e.searchT -= dt;
         e.scanT += dt;
-        // Standing at the sound with nothing there: look around. All the way
-        // around — behind him, too.
-        const look = e.face + Math.sin(e.scanT * 1.7) * 2.2;
+        // Arrived, and nothing there: look around. Turn slow on the spot and
+        // sweep the head wider than the body — until you step out and meet his
+        // eyes, or he gives up and walks his patch again.
+        e.face += e.scanDir * 0.95 * dt;
+        const look = e.face + Math.sin(e.scanT * 1.9) * 1.9;
         e.aim = approachAngle(e.aim, look, 5 * dt);
-        e.face = dampAngle(e.face, look, 4.5, dt);
         if (e.searchT <= 0) {
           e.state = 'patrol';
+          e.noiseAlerted = false;
           this.pickWaypoint(e);
         }
       }
@@ -2923,6 +2981,15 @@ export class Game {
     return r.props.some((pr) => !pr.dead && pr.solid && circleRect(x, y, p.r, pr.x, pr.y, pr.w, pr.h));
   }
 
+  /** The two title buttons in screen space (CSS px) — draw and hit-test share these. */
+  private titleButtons() {
+    const w = Math.min(360, Math.max(230, this.vw - 56));
+    const h = 48;
+    const x = this.vw / 2 - w / 2;
+    const y = this.vh * 0.44;
+    return [{ x, y, w, h }, { x, y: y + h + 16, w, h }];
+  }
+
   private drawTitle(ctx: CanvasRenderingContext2D) {
     this.veil(ctx, 0.74);
     const t = this.titleT;
@@ -2940,28 +3007,33 @@ export class Game {
     ctx.lineTo(cx + 150, this.vh * 0.24 + 104);
     ctx.stroke();
     ctx.restore();
-    // --- menu: the run, or the job ---
-    const items = ['THE RUN', 'THE JOB (3D)'];
-    items.forEach((label, i) => {
-      const y = this.vh * 0.46 + i * 34;
+    // --- menu: the run, or the job — click a button ---
+    const labels = ['THE RUN  (2D)', 'THE JOB  (3D)'];
+    this.titleButtons().forEach((b, i) => {
       const on = this.menuIndex === i;
-      this.text(ctx, label, cx, y, {
-        size: on ? 22 : 16,
-        color: on ? '#f2d98a' : '#6b6f7d',
+      const hot = on || this.menuHover === i;
+      ctx.save();
+      roundRect(ctx, b.x, b.y, b.w, b.h, 12);
+      ctx.fillStyle = hot ? 'rgba(232,181,74,0.15)' : 'rgba(244,242,234,0.045)';
+      ctx.fill();
+      ctx.strokeStyle = hot ? '#e8b54a' : '#4a4f5e';
+      ctx.lineWidth = hot ? 2 : 1.5;
+      ctx.stroke();
+      ctx.restore();
+      const size = hot ? 20 : 15;
+      this.text(ctx, labels[i], b.x + b.w / 2, b.y + b.h / 2 + size * 0.35, {
+        size,
+        color: hot ? '#f2d98a' : '#8b8f9c',
         align: 'center',
-        spacing: on ? '6px' : '4px',
+        spacing: '5px',
       });
-      if (on) {
-        this.text(ctx, '>', cx - 130, y, { size: 18, color: '#e8b54a', align: 'center' });
-        this.text(ctx, '<', cx + 130, y, { size: 18, color: '#e8b54a', align: 'center' });
-      }
     });
 
     const diff = DIFFS[this.diffIndex];
     this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, this.vh * 0.66, { size: 13, color: '#f2d98a', align: 'center', spacing: '3px' });
 
     const pulse = 0.55 + Math.sin(t * 3) * 0.35;
-    this.text(ctx, 'CLICK OR PRESS ENTER', cx, this.vh * 0.72, { size: 14, color: '#f4f2ea', align: 'center', spacing: '4px', alpha: pulse });
+    this.text(ctx, 'CLICK A BUTTON  ·  ENTER STARTS THE SELECTED ONE', cx, this.vh * 0.72, { size: 13, color: '#f4f2ea', align: 'center', spacing: '3px', alpha: pulse });
 
     const lines: [string, string][] = [
       ['MOVE', 'W A S D'],

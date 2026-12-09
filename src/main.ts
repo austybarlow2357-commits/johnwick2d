@@ -1,10 +1,12 @@
 import { Game } from './game/game.js';
+import { WEAPONS } from './game/weapons.js';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const game = new Game(canvas);
 
 // Exposed for the screenshot / smoke-test tooling and for tinkering in console.
 (window as unknown as { __game: Game }).__game = game;
+(window as unknown as { __weapons: typeof WEAPONS }).__weapons = WEAPONS;
 
 game.start();
 

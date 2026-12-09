@@ -114,6 +114,13 @@ export interface Enemy {
   wpT: number;
   scanT: number;
   spotT: number;
+  /** Already alerted by the current noise — one alert per gunshot, not per frame. */
+  noiseAlerted: boolean;
+  /** Where the shot he is chasing was fired. */
+  noiseX: number;
+  noiseY: number;
+  /** Which way he spins on the spot while looking around. */
+  scanDir: number;
 }
 
 export interface Bullet {

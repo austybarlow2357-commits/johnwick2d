@@ -154,10 +154,15 @@ async function tick(page: Page, i: number) {
     await page.mouse.move(s.x, s.y);
   }
   const fighting = !!plan.target && plan.target.d < 520;
-  if (fighting !== mouseHeld) {
-    mouseHeld = fighting;
-    if (fighting) await page.mouse.down();
-    else await page.mouse.up();
+  if (fighting) {
+    // Semi-auto guns want a click per shot, so the bot pulses the button
+    // instead of holding it down. Automatics do not care either way.
+    await page.mouse.up();
+    await page.mouse.down();
+    mouseHeld = true;
+  } else if (mouseHeld) {
+    await page.mouse.up();
+    mouseHeld = false;
   }
 
   if (plan.mag === 0) await page.keyboard.press('KeyR');
@@ -323,6 +328,16 @@ test('corpses fall along the shot, and the search AI finds a hiding player', asy
     const patrolledState = e.state;
     p.x = e.x - 240;
     p.y = e.y;
+    // Clear a lane between them — this is a test about eyes, not furniture —
+    // and let him glance over: an open sight should catch his eye at once.
+    const laneX = (p.x + e.x) / 2;
+    const laneY = (p.y + e.y) / 2;
+    g.room.props = g.room.props.filter((pr: { x: number; y: number }) => {
+      const nearLane = Math.hypot(pr.x - laneX, pr.y - laneY) < 170;
+      const nearP = Math.hypot(pr.x - p.x, pr.y - p.y) < 120;
+      return !nearLane && !nearP;
+    });
+    e.face = Math.PI; // looking west, where you appear
     await wait(500);
     const spotted = e.state;
     // Wall it off, then it has to go and look where it last saw us.
@@ -348,4 +363,175 @@ test('corpses fall along the shot, and the search AI finds a hiding player', asy
   expect(ai.patrolled, 'it wanders when it has not seen you').toBeGreaterThan(20);
   expect(ai.spotted, 'it spots you in the open').toBe('seek');
   expect(ai.after, 'and searches where it last saw you').toBe('search');
+});
+test('the title menu has real buttons: THE RUN for 2D, THE JOB for 3D', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  expect((await snap(page)).state).toBe('title');
+  await page.screenshot({ path: 'shots/pw-title-buttons.png' });
+
+  // Click THE JOB — straight into the 3D tower.
+  const job = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const b = g.titleButtons()[1];
+    return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  });
+  await page.mouse.click(job.x, job.y);
+  await expect.poll(async () => (await snap(page)).state).toBe('snipe');
+
+  // And back again: THE RUN starts the shooter.
+  await page.goto('/');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  const run = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const b = g.titleButtons()[0];
+    return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  });
+  await page.mouse.click(run.x, run.y);
+  await expect.poll(async () => (await snap(page)).state).toBe('playing');
+});
+
+test('semi-auto guns take one click per shot; automatics run on the hold', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.enemies.length = 0;
+    const ws = g.player.weapons[g.player.slot];
+    ws.mag = ws.def.mag;
+    ws.reserve = ws.def.reserveMax;
+  });
+  await page.mouse.move(940, 260);
+
+  // Hold the trigger for a second and a half. A semi-auto fires once.
+  await page.mouse.down();
+  await page.waitForTimeout(1500);
+  await page.mouse.up();
+  const afterHold = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const ws = g.player.weapons[g.player.slot];
+    return ws.def.mag - ws.mag;
+  });
+  expect(afterHold, 'holding a semi-auto does not fan the hammer').toBe(1);
+
+  // Two separate clicks: two separate shots.
+  await page.mouse.down();
+  await page.waitForTimeout(100);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await page.mouse.down();
+  await page.waitForTimeout(100);
+  await page.mouse.up();
+  const afterClicks = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const ws = g.player.weapons[g.player.slot];
+    return ws.def.mag - ws.mag;
+  });
+  expect(afterClicks, 'every click is a shot').toBe(3);
+
+  // The automatic carbine, by contrast, empties while the button is held.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const ws = g.player.weapons[g.player.slot];
+    ws.def = window.__weapons.tica;
+    ws.mag = ws.def.mag;
+    ws.reserve = ws.def.reserveMax;
+  });
+  await page.mouse.down();
+  await page.waitForTimeout(1200);
+  await page.mouse.up();
+  const autoShots = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const ws = g.player.weapons[g.player.slot];
+    return ws.def.mag - ws.mag;
+  });
+  expect(autoShots, 'the carbine runs on the hold').toBeGreaterThan(5);
+});
+
+test('gunfire through a wall alerts once: walk to it, look around, fight on sight', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+
+  const res = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    g.enemies.length = 0;
+
+    // A gunner, far enough that only his ears — not his eyes — are tested.
+    const e0 = { x: p.x + 400, y: p.y + 40 };
+    const noiseX = e0.x - 106;
+    const noiseY = e0.y - 292;
+    g.spawnEnemyFor('gunner', e0.x, e0.y, Math.atan2(noiseY - e0.y, noiseX - e0.x));
+    const e = g.enemies[g.enemies.length - 1];
+    e.state = 'patrol';
+    // Sweep the furniture out of the experiment's corridor: this test is
+    // about ears and eyes, not props.
+    g.room.props = g.room.props.filter(
+      (pr: { x: number; y: number }) =>
+        Math.hypot(pr.x - e0.x, pr.y - e0.y) > 340 && Math.hypot(pr.x - noiseX, pr.y - noiseY) > 340,
+    );
+
+    // Shot one: one alert, and he heads for where it was fired.
+    g.makeNoise(noiseX, noiseY, 1);
+    const s1 = e.state;
+    const alerted = e.noiseAlerted;
+    const walkTo = { x: e.lastSeenX, y: e.lastSeenY };
+
+    // Shot two, same spot: no re-alert. He is already on it.
+    const ls0 = { x: e.lastSeenX, y: e.lastSeenY };
+    await wait(150);
+    g.makeNoise(noiseX + 8, noiseY + 8, 1);
+    const reAlerted = Math.hypot(e.lastSeenX - ls0.x, e.lastSeenY - ls0.y) > 40;
+
+    // Let him finish the walk.
+    await wait(3000);
+    const arrived = Math.hypot(e.x - noiseX, e.y - noiseY);
+    const walking = e.state;
+
+    // Nothing there: he looks around — his whole body turns on the spot.
+    const faceA = e.face;
+    await wait(800);
+    const turned = Math.abs(e.face - faceA);
+
+    // Now you step into his line: the fight starts again.
+    p.x = e.x + 150;
+    p.y = e.y;
+    e.face = 0; // facing you, mid-sweep
+    await wait(350);
+    const fought = e.state;
+
+    return {
+      s1,
+      alerted,
+      walkTo: [Math.round(walkTo.x), Math.round(walkTo.y)],
+      noise: [Math.round(noiseX), Math.round(noiseY)],
+      reAlerted,
+      arrived: Math.round(arrived),
+      walking,
+      turned: +turned.toFixed(2),
+      fought,
+    };
+  });
+  console.log('NOISE', JSON.stringify(res));
+  expect(res.s1, 'one gunshot, one alert').toBe('search');
+  expect(res.alerted).toBe(true);
+  expect(
+    Math.hypot(res.walkTo[0] - res.noise[0], res.walkTo[1] - res.noise[1]),
+    'he heads for where the gun was fired',
+  ).toBeLessThan(40);
+  expect(res.reAlerted, 'a second shot from the same spot does not re-alert him').toBe(false);
+  expect(res.arrived, 'he walks to where the shot was fired').toBeLessThan(90);
+  expect(res.walking, 'still searching on arrival').toBe('search');
+  expect(res.turned, 'and looks around until he finds you').toBeGreaterThan(0.2);
+  expect(res.fought, 'seeing you starts the fight again').toBe('seek');
 });

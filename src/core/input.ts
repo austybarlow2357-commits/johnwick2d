@@ -39,6 +39,8 @@ export class Input {
   touchAimX = 0;
   touchAimY = 0;
   touchFiring = false;
+  /** Any pointer/touch down this frame — touch has no Mouse0, menus use this. */
+  tapped = false;
 
   private stickId: number | null = null;
   private stickOrigin = { x: 0, y: 0 };
@@ -78,6 +80,7 @@ export class Input {
     on(el, 'pointerdown', (e) => {
       const ev = e as PointerEvent;
       this.setPos(ev);
+      this.tapped = true;
       if (ev.pointerType === 'touch') {
         this.usingTouch = true;
         const half = this.el.clientWidth / 2;
@@ -286,5 +289,6 @@ export class Input {
   endFrame() {
     this.downEdge.clear();
     this.upEdge.clear();
+    this.tapped = false;
   }
 }
