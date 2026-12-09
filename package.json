@@ -13,7 +13,7 @@
     "serve": "node tools/serve.mjs",
     "test": "vitest run",
     "shot": "node tools/shot.mjs",
-    "bot": "node tools/shot.mjs \"?auto=1\" bot.png 900 600 1200"
+    "bot": "node tools/shot.mjs \"?auto=1\" bot.png 1200 750 1400 \"$(cat tools/bot.js)\""
   },
   "devDependencies": {
     "typescript": "^5.6.3",

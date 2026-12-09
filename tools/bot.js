@@ -1,8 +1,17 @@
+/**
+ * Playtest bot: drives the game headlessly for 300 simulated seconds and
+ * reports what happened. Feed it to the screenshot harness:
+ *
+ *   node tools/serve.mjs &            # serves dist/ on :4173
+ *   node tools/shot.mjs "?auto=1" bot.png 1200 750 1400 "$(cat tools/bot.js)"
+ *
+ * It fights, kites, reloads, dashes, collects loot and walks to the door.
+ */
 (()=>{
 const g=window.__game; const I=g.input;
 I.usingTouch=true; I.touchFiring=true;
 g.newRun(20240401,true); g.state='playing';
-let deaths=0,upgrades=0,bossKills=0,maxRoom=1,frames=0,reloadHeld=false;
+let deaths=0,bossKills=0,maxRoom=1,frames=0,reloadHeld=false;
 const dt=1/60; const t0=Date.now();
 for(let i=0;i<60*300;i++){
   frames++;
@@ -35,12 +44,11 @@ for(let i=0;i<60*300;i++){
   if(ws.mag===0){ if(!reloadHeld){ I.press('KeyR'); reloadHeld=true; } }
   else if(reloadHeld){ I.release('KeyR'); reloadHeld=false; }
   if(g.state==='playing') g.updatePlaying(dt);
-  else if(g.state==='upgrade'){ upgrades++; g.takeChoice((Math.random()*3)|0); }
   else if(g.state==='gameover'){ deaths++; g.newRun((Math.random()*1e9)>>>0,true); g.state='playing'; I.usingTouch=true; I.touchFiring=true; }
   I.endFrame();
   maxRoom=Math.max(maxRoom,g.roomIndex+1);
   for(const e of g.enemies) if(e.isBoss && !e.alive) bossKills=1;
 }
 const secs=(Date.now()-t0)/1000;
-return JSON.stringify({kit:g.kit,weapons:g.player.weapons.map(w=>w.def.id+"["+w.mods.join(",")+"]"),simSec:300,wallSec:+secs.toFixed(1),rooms:g.roomsCleared,kills:g.kills,deaths,upgrades,bossKills,maxRoom,score:g.score,bestCombo:g.bestCombo,state:g.state,room:g.roomIndex+1,roomName:g.room.name,hp:Math.round(g.player.hp),maxHp:g.player.maxHp,enemies:g.enemies.length,errors:(window.__errors||[]).slice(0,4)});
+return JSON.stringify({kit:g.kit,weapons:g.player.weapons.map(w=>w.def.id+"["+w.mods.join(",")+"]"),simSec:300,wallSec:+secs.toFixed(1),rooms:g.roomsCleared,kills:g.kills,deaths,bossKills,maxRoom,score:g.score,bestCombo:g.bestCombo,state:g.state,room:g.roomIndex+1,roomName:g.room.name,hp:Math.round(g.player.hp),maxHp:g.player.maxHp,enemies:g.enemies.length,errors:(window.__errors||[]).slice(0,4)});
 })()
