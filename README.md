@@ -42,8 +42,8 @@ URL params: `?seed=ANYTHING` for a reproducible run, `?auto=1` to skip the title
 
 ## The loop
 
-Rooms are generated from five symmetric layout templates. Clear a room, pick one of
-three upgrades, walk through the door. Four biomes cycle — **The New York Continental
+Rooms are generated from five symmetric layout templates. Clear a room, take what is
+lying in it, walk to the door. Four biomes cycle — **The New York Continental
 → Osaka → Berlin → Paris** — and every fifth room is a boss: **THE CLEANER**, who does
 not miss twice.
 
@@ -67,9 +67,23 @@ Systems that matter:
 - **Knee slide** gives i-frames. It is also how you cross a sniper's line.
 - **Focus** is bullet time; it drains a bar and ducks the music.
 - **Marker** — one revive per run, spent like a favour called in.
-- **Daisy**, the corgi, is an upgrade. She is also a distraction.
+- **Daisy**, the corgi, is a pickup. She is also a distraction.
 - **The floor remembers.** Blood, brass and bullet holes are baked into a per-room
   decal layer and stay until the room is left.
+
+### What you find
+
+There is no upgrade menu. Everything comes off the floor:
+
+- **Guns.** Five of them, from the Pipergun 9mm to the Maximum Uzi. A better one
+  appears every other room, and some men drop what they were carrying.
+- **Mods.** Ten attachments across six slots — speed loader, extended mag, drum mag,
+  compensator, muzzle brake, suppressor, red dot, apierce piercer, hollow points,
+  weighted grip. Fitting one onto a full gun swaps whatever was in that slot, so
+  nothing is ever wasted. Every stat is recomputed from the fittings each shot.
+- **Gear.** A better suit, ballistic lining, flat soles, a double espresso, his watch,
+  a shooting glove, a second marker, Daisy.
+- A cleared room also opens its door: a lit ring on the floor. Stand in it.
 
 ---
 

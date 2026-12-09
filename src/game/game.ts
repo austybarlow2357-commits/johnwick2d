@@ -1,5 +1,5 @@
 import type {
-  Bullet, Enemy, EnemyKind, Pickup, PlayerState, Prop, Room, Suit, Upgrade,
+  Bullet, Enemy, EnemyKind, Pickup, PlayerState, Prop, Room, Suit,
 } from './types.js';
 import { TAU, angleTo, approachAngle, clamp, damp, dampAngle, dist2, formatSeed, hashString } from '../core/math.js';
 import { Camera } from '../core/camera.js';
@@ -11,11 +11,15 @@ import { drawProp, propShadow, roundRect } from '../render/props.js';
 import { drawCorgi, drawHumanoid, drawShadow } from '../render/characters.js';
 import { ENEMIES, JOHN } from '../data/palette.js';
 import { STARTER_WEAPON, WEAPONS, WEAPON_POOL, makeWeapon } from './weapons.js';
+import {
+  attachmentById, attachmentTag, dropGunFor, gearById, gearFor,
+  pickMods, randomGun, weaponStats,
+} from './loot.js';
 import { generateRoom } from './roomgen.js';
 import { FX } from './fx.js';
 import { clampToRoom, rayHitProp, resolveCircleProps } from './physics.js';
 
-export type GameState = 'title' | 'playing' | 'paused' | 'upgrade' | 'gameover';
+export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
 interface Glow {
   x: number;
@@ -26,9 +30,6 @@ interface Glow {
 }
 
 interface Mods {
-  dmg: number;
-  reload: number;
-  mag: number;
   speed: number;
   dashCd: number;
   comboWindow: number;
@@ -36,27 +37,16 @@ interface Mods {
   iframes: number;
 }
 
+/** Keep a list of things found short — the HUD only ever shows the tail. */
+function pushKit(list: string[], id: string) {
+  list.push(id);
+  if (list.length > 8) list.splice(0, list.length - 8);
+}
+
 const DIFFS = [
   { id: 'professional', name: 'PROFESSIONAL', hp: 0.82, dmg: 0.72, budget: 0.85 },
   { id: 'baba-yaga', name: 'BABA YAGA', hp: 1, dmg: 1, budget: 1 },
   { id: 'excommunicado', name: 'EXCOMMUNICADO', hp: 1.28, dmg: 1.3, budget: 1.25 },
-];
-
-const UPGRADES: Upgrade[] = [
-  { id: 'suit', name: 'BETTER SUIT', desc: '+25 max suit. Mends the tears.', rarity: 'common' },
-  { id: 'hands', name: 'QUICK HANDS', desc: 'Reloads 22% faster.', rarity: 'common' },
-  { id: 'hollow', name: 'HOLLOW POINTS', desc: '+18% damage.', rarity: 'common' },
-  { id: 'mag', name: 'EXTENDED MAGS', desc: '+35% magazine size.', rarity: 'common' },
-  { id: 'swift', name: 'FOOTWORK', desc: '+10% move speed.', rarity: 'common' },
-  { id: 'dash', name: 'KNEE SLIDE', desc: 'Dash cooldown −35%.', rarity: 'common' },
-  { id: 'pockets', name: 'DEEP POCKETS', desc: 'Refill every reserve now.', rarity: 'common' },
-  { id: 'iron', name: 'TAKING A HIT', desc: 'Longer invulnerability after being hit.', rarity: 'common' },
-  { id: 'kata', name: 'GUN KATA', desc: 'Combo window +50%, multiplier cap +2.', rarity: 'rare' },
-  { id: 'focus', name: 'BABA YAGA', desc: 'Focus capacity +60%.', rarity: 'rare' },
-  { id: 'daisy', name: 'DAISY', desc: 'A corgi. She barks. They turn around.', rarity: 'rare' },
-  { id: 'marker', name: 'THE MARKER', desc: 'Another death, unearned.', rarity: 'rare' },
-  { id: 'gun', name: 'NEW GUN', desc: 'A better gun from Berrida’s case.', rarity: 'legend' },
-  { id: 'gold', name: 'GOLD COIN', desc: '+500 score, straight up.', rarity: 'common' },
 ];
 
 function segCircle(
@@ -98,8 +88,17 @@ export class Game {
   enemies: Enemy[] = [];
   bullets: Bullet[] = [];
   pickups: Pickup[] = [];
-  mods: Mods = { dmg: 1, reload: 1, mag: 1, speed: 1, dashCd: 1, comboWindow: 1, focusMax: 1, iframes: 1 };
-  takenUpgrades: string[] = [];
+  mods: Mods = { speed: 1, dashCd: 1, comboWindow: 1, focusMax: 1, iframes: 1 };
+  /** Everything found this run, for the end-of-run card. */
+  kit: { guns: string[]; mods: string[]; gear: string[] } = { guns: [], mods: [], gear: [] };
+  /** Where the way out is, once the room is clear. */
+  exit: { x: number; y: number; t: number } | null = null;
+  exitDwell = 0;
+  /**
+   * How far the last shot carried: 1 for an unsuppressed gun, lower with a
+   * suppressor fitted. Enemies turn and re-fire more slowly while it is down.
+   */
+  playerNoise = 1;
   hasDaisy = false;
   daisy = { x: 0, y: 0, face: 0, barkCd: 6, t: 0 };
 
@@ -126,8 +125,6 @@ export class Game {
   // --- ui -------------------------------------------------------------------
   banner: { title: string; sub: string; t: number; max: number } | null = null;
   grade: { letter: string; t: number } | null = null;
-  choices: Upgrade[] = [];
-  hoverChoice = -1;
   gameOverT = 0;
   titleT = 0;
   muted = false;
@@ -219,8 +216,11 @@ export class Game {
     this.runTime = 0;
     this.markers = 1;
     this.hasDaisy = false;
-    this.takenUpgrades = [];
-    this.mods = { dmg: 1, reload: 1, mag: 1, speed: 1, dashCd: 1, comboWindow: 1, focusMax: 1, iframes: 1 };
+    this.kit = { guns: [], mods: [], gear: [] };
+    this.exit = null;
+    this.exitDwell = 0;
+    this.playerNoise = 1;
+    this.mods = { speed: 1, dashCd: 1, comboWindow: 1, focusMax: 1, iframes: 1 };
     this.player = this.makePlayer();
     this.bullets.length = 0;
     this.pickups.length = 0;
@@ -252,6 +252,8 @@ export class Game {
     this.enemies.length = 0;
     this.bullets.length = 0;
     this.pickups.length = 0;
+    this.exit = null;
+    this.exitDwell = 0;
     this.fx.clear();
     this.combo = 0;
     this.comboT = 0;
@@ -300,7 +302,6 @@ export class Game {
       case 'title': this.updateTitle(dt); break;
       case 'playing': this.updatePlaying(dt); break;
       case 'paused': this.updatePaused(dt); break;
-      case 'upgrade': this.updateUpgrade(dt); break;
       case 'gameover': this.updateGameOver(dt); break;
     }
 
@@ -352,84 +353,116 @@ export class Game {
     }
   }
 
-  private updateUpgrade(dt: number) {
-    this.camera.update(dt, { x: this.player.x, y: this.player.y });
-    // hover detection
-    const mx = this.input.px;
-    const my = this.input.py;
-    const cards = this.cardRects();
-    this.hoverChoice = -1;
-    cards.forEach((c, i) => {
-      if (mx >= c.x && mx <= c.x + c.w && my >= c.y && my <= c.y + c.h) this.hoverChoice = i;
-    });
-    if (this.input.wasPressed('Digit1')) this.takeChoice(0);
-    if (this.input.wasPressed('Digit2')) this.takeChoice(1);
-    if (this.input.wasPressed('Digit3')) this.takeChoice(2);
-    if (this.input.btnPressed('fire') && this.hoverChoice >= 0) this.takeChoice(this.hoverChoice);
-    void dt;
+  // --------------------------------------------------------------------------
+  // the way out, and what is lying around the room
+  // --------------------------------------------------------------------------
+  /**
+   * A cleared room is not a menu. The door opens, the dead leave their guns,
+   * and whatever was in the parts box is on the floor. Walk out when you are
+   * done picking.
+   */
+  private openExit() {
+    const r = this.room;
+    const p = this.player;
+    // The door furthest from where you are standing.
+    let best = r.doors[0];
+    let bd = -1;
+    for (const d of r.doors) {
+      const dd = dist2(d.x, d.y, p.x, p.y);
+      if (dd > bd) {
+        bd = dd;
+        best = d;
+      }
+    }
+    const inward = 52;
+    let x = best.x;
+    let y = best.y;
+    if (best.side === 'n') y += inward;
+    else if (best.side === 's') y -= inward;
+    else if (best.side === 'w') x += inward;
+    else x -= inward;
+    this.exit = { x, y, t: 0 };
+    this.exitDwell = 0;
+    this.spawnRoomLoot();
+    this.banner = {
+      title: 'THE DOOR IS OPEN',
+      sub: 'take what you want — the rest stays here',
+      t: 2.2,
+      max: 2.2,
+    };
   }
 
-  private takeChoice(i: number) {
-    const up = this.choices[i];
-    if (!up) return;
-    this.applyUpgrade(up);
+  private spawnRoomLoot() {
+    const rand = Math.random;
+    const idx = this.roomIndex;
+    const p = this.player;
+    const spots: { x: number; y: number }[] = [];
+    for (let i = 0; i < 24 && spots.length < 6; i++) {
+      const x = p.x + (rand() - 0.5) * 460;
+      const y = p.y + (rand() - 0.5) * 340;
+      if (x > 40 && y > 40 && x < this.room.w - 40 && y < this.room.h - 40) spots.push({ x, y });
+    }
+    const spot = (i: number) => spots[i % Math.max(1, spots.length)] ?? { x: p.x, y: p.y };
+
+    // A parts box, always.
+    const mod = pickMods(1, idx, rand)[0];
+    if (mod) this.dropPickup(spot(0).x, spot(0).y, 'mod', mod);
+
+    // A gun, if there is one worth carrying into this room.
+    const carried = p.weapons.map((w) => w.def.id);
+    if (idx % 2 === 0 || this.room.isBoss) {
+      const gun = randomGun(idx, carried, rand);
+      const mods = pickMods(this.room.isBoss ? 2 : 1, idx, rand);
+      this.dropPickup(spot(1).x, spot(1).y, 'weapon', undefined, gun, mods);
+    }
+
+    // Gear, sometimes. A suit, a marker, the corgi.
+    const gear = gearFor(idx, rand, this.kit.gear);
+    if (gear && rand() < 0.7) this.dropPickup(spot(2).x, spot(2).y, 'gear', undefined, undefined, undefined, gear);
+
+    for (let i = 0; i < 4; i++) this.dropPickup(spot(3 + i).x, spot(3 + i).y, 'coin');
+    if (rand() < 0.6) this.dropPickup(spot(5).x, spot(5).y, 'ammo');
+  }
+
+  private updateExit(dt: number) {
+    const e = this.exit;
+    if (!e) return;
+    e.t += dt;
+    const p = this.player;
+    const d = Math.hypot(e.x - p.x, e.y - p.y);
+    if (d < 34 && p.alive) {
+      this.exitDwell += dt;
+      if (this.exitDwell > 0.35) this.leaveRoom();
+    } else {
+      this.exitDwell = Math.max(0, this.exitDwell - dt * 2);
+    }
+  }
+
+  private leaveRoom() {
+    this.exit = null;
+    this.exitDwell = 0;
     this.audio.ui(true);
-    this.choices = [];
     this.roomIndex++;
     this.newRoom();
-    this.state = 'playing';
   }
 
-  private cardRects() {
-    const w = 250;
-    const h = 210;
-    const gap = 26;
-    const total = this.choices.length * w + (this.choices.length - 1) * gap;
-    const x0 = this.vw / 2 - total / 2;
-    const y0 = this.vh / 2 - h / 2 + 30;
-    return this.choices.map((_, i) => ({ x: x0 + i * (w + gap), y: y0, w, h }));
-  }
-
-  private applyUpgrade(u: Upgrade) {
-    this.takenUpgrades.push(u.id);
+  private applyGear(id: string) {
     const p = this.player;
-    switch (u.id) {
+    this.kit.gear.push(id);
+    switch (id) {
       case 'suit':
         p.maxHp += 25;
         p.hp = Math.min(p.maxHp, p.hp + 25);
         break;
-      case 'hands': this.mods.reload *= 0.78; break;
-      case 'hollow': this.mods.dmg *= 1.18; break;
-      case 'mag':
-        this.mods.mag *= 1.35;
-        for (const ws of p.weapons) ws.mag = Math.round(ws.def.mag * this.mods.mag);
-        break;
-      case 'swift': this.mods.speed *= 1.1; break;
-      case 'dash': this.mods.dashCd *= 0.65; break;
-      case 'pockets':
-        for (const ws of p.weapons) ws.reserve = ws.def.reserveMax;
-        break;
-      case 'iron': this.mods.iframes *= 1.45; break;
-      case 'kata':
-        this.mods.comboWindow *= 1.5;
-        break;
-      case 'focus': this.mods.focusMax *= 1.6; break;
-      case 'daisy': this.hasDaisy = true; break;
+      case 'armor': this.mods.iframes *= 1.45; break;
+      case 'boots': this.mods.speed *= 1.12; break;
+      case 'espresso': this.mods.dashCd *= 0.65; break;
+      case 'watch': this.mods.focusMax *= 1.6; break;
+      case 'glove': this.mods.comboWindow *= 1.5; break;
       case 'marker': this.markers++; break;
-      case 'gun': {
-        const pool = WEAPON_POOL.filter((id) => !p.weapons.some((w) => w.def.id === id));
-        const id = pool.length ? pool[Math.floor(Math.random() * pool.length)] : 'rpg9';
-        const ws = makeWeapon(id);
-        ws.mag = Math.round(ws.def.mag * this.mods.mag);
-        if (p.weapons.length < 2) p.weapons.push(ws);
-        else {
-          p.weapons[p.slot] = ws;
-        }
-        break;
-      }
-      case 'gold': this.score += 500; break;
+      case 'daisy': this.hasDaisy = true; break;
+      default: break;
     }
-    this.fx.text(this.player.x, this.player.y - 40, u.name, '#f2d98a', 20);
   }
 
   // --------------------------------------------------------------------------
@@ -473,7 +506,9 @@ export class Game {
     for (const e of this.enemies) this.updateEnemy(e, sdt);
     this.updateBullets(sdt);
     this.updatePickups(sdt);
+    this.updateExit(sdt);
     this.updateDaisy(sdt);
+    this.playerNoise = damp(this.playerNoise, 1, 1.6, sdt);
     this.fx.update(sdt);
 
     // Combo decay.
@@ -599,15 +634,16 @@ export class Game {
 
     // Reload.
     const ws = p.weapons[p.slot];
+    const st = weaponStats(ws);
     if (p.reloadT > 0) {
       p.reloadT -= dt;
       if (p.reloadT <= 0) {
-        const want = Math.min(ws.def.mag * this.mods.mag - ws.mag, ws.reserve);
+        const want = Math.min(st.mag - ws.mag, ws.reserve);
         ws.mag += Math.max(0, want);
         ws.reserve -= Math.max(0, want);
         this.audio.reload(false);
       }
-    } else if ((this.input.btnPressed('reload') || ws.mag === 0) && ws.reserve > 0 && ws.mag < ws.def.mag * this.mods.mag) {
+    } else if ((this.input.btnPressed('reload') || ws.mag === 0) && ws.reserve > 0 && ws.mag < st.mag) {
       this.startReload();
     }
 
@@ -631,9 +667,9 @@ export class Game {
     const firingNow = this.input.btn('fire');
     const edge = firingNow && !this.firePrev;
     this.firePrev = firingNow;
-    const canFire = ws.def.auto ? firingNow : firingNow || edge;
+    const canFire = st.auto ? firingNow : firingNow || edge;
     if (canFire && p.fireCd <= 0 && p.reloadT <= 0 && p.meleeT <= 0) {
-      if (ws.mag > 0) this.fire();
+      if (ws.mag > 0) this.fire(st);
       else if (ws.reserve > 0) this.startReload();
       else {
         this.audio.dry();
@@ -645,54 +681,54 @@ export class Game {
   private startReload() {
     const p = this.player;
     const ws = p.weapons[p.slot];
-    const cap = ws.def.mag * this.mods.mag;
-    if (ws.mag >= cap || ws.reserve <= 0) return;
-    p.reloadT = ws.def.reloadTime * this.mods.reload;
+    const st = weaponStats(ws);
+    if (ws.mag >= st.mag || ws.reserve <= 0) return;
+    p.reloadT = st.reloadTime;
     p.reloadTotal = p.reloadT;
     this.audio.reload(true);
   }
 
-  private fire() {
+  private fire(st: ReturnType<typeof weaponStats>) {
     const p = this.player;
     const ws = p.weapons[p.slot];
-    const def = ws.def;
     ws.mag--;
-    p.fireCd = 60 / def.rpm;
+    p.fireCd = 60 / st.rpm;
     p.firing = 1;
-    p.recoil = def.recoil;
+    p.recoil = st.recoil;
     p.muzzle = 0.08;
+    this.playerNoise = st.noise;
 
-    const spread = def.spread * (p.dashT > 0 ? 1.6 : 1);
+    const spread = st.spread * (p.dashT > 0 ? 1.6 : 1);
     const muzzleX = p.x + Math.cos(p.aim) * (p.r * 1.9);
     const muzzleY = p.y + Math.sin(p.aim) * (p.r * 1.9);
 
-    for (let i = 0; i < def.pellets; i++) {
-      const a = p.aim + (Math.random() - 0.5) * spread * 2 + (def.pellets > 1 ? (i - (def.pellets - 1) / 2) * spread * 0.5 : 0);
-      const sp = def.speed * (0.94 + Math.random() * 0.12);
+    for (let i = 0; i < st.pellets; i++) {
+      const a = p.aim + (Math.random() - 0.5) * spread * 2 + (st.pellets > 1 ? (i - (st.pellets - 1) / 2) * spread * 0.5 : 0);
+      const sp = st.speed * (0.94 + Math.random() * 0.12);
       this.bullets.push({
         x: muzzleX, y: muzzleY,
         vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-        r: def.pellets > 1 ? 2.6 : 3.2,
-        dmg: def.dmg * this.mods.dmg,
-        life: def.life,
+        r: st.pellets > 1 ? 2.6 : 3.2,
+        dmg: st.dmg,
+        life: st.life,
         from: 'player',
-        pierce: def.pierce,
-        kind: def.sound,
+        pierce: st.pierce,
+        kind: st.sound as 'pistol' | 'smg' | 'shotgun' | 'rifle',
         hitIds: [],
         trail: 0,
       });
     }
 
     // Feel: flash, light, brass, shake, pushback.
-    this.fx.muzzle(muzzleX, muzzleY, 18 + def.recoil * 10, '#fff0c4');
-    this.glows.push({ x: muzzleX, y: muzzleY, r: 80 + def.recoil * 40, color: '#ffcf90', a: 0.4 });
+    this.fx.muzzle(muzzleX, muzzleY, 18 + st.recoil * 10, '#fff0c4');
+    this.glows.push({ x: muzzleX, y: muzzleY, r: 80 + st.recoil * 40, color: '#ffcf90', a: 0.4 });
     this.fx.sparks(muzzleX, muzzleY, p.aim, 5, '#ffd98a', 0.5);
     this.fx.casing(p.x - Math.cos(p.aim) * 6, p.y - Math.sin(p.aim) * 6, p.aim + 1.4);
-    this.camera.addShake(def.shake);
-    this.camera.addPunch(def.recoil * 0.02);
-    this.audio.shot(def.sound);
-    p.vx -= Math.cos(p.aim) * def.knock * 0.5;
-    p.vy -= Math.sin(p.aim) * def.knock * 0.5;
+    this.camera.addShake(st.shake);
+    this.camera.addPunch(st.recoil * 0.02);
+    this.audio.shot(st.sound as 'pistol' | 'smg' | 'shotgun' | 'rifle');
+    p.vx -= Math.cos(p.aim) * st.knock * 0.5;
+    p.vy -= Math.sin(p.aim) * st.knock * 0.5;
   }
 
   private doMeleeHit() {
@@ -709,7 +745,7 @@ export class Game {
       if (diff > Math.PI) diff = TAU - diff;
       if (diff > arc) continue;
       hitAny = true;
-      const dmg = 62 * this.mods.dmg;
+      const dmg = 62;
       e.stun = Math.max(e.stun, 0.75);
       e.knockX += Math.cos(a) * 420;
       e.knockY += Math.sin(a) * 420;
@@ -720,7 +756,7 @@ export class Game {
     for (const pr of this.room.props) {
       if (pr.dead || !pr.destructible) continue;
       if (Math.hypot(pr.x - p.x, pr.y - p.y) < reach + Math.max(pr.w, pr.h) / 2) {
-        this.hitProp(pr, 40 * this.mods.dmg, p.meleeAngle);
+        this.hitProp(pr, 40, p.meleeAngle);
       }
     }
     this.fx.ring(p.x + Math.cos(p.meleeAngle) * reach * 0.6, p.y + Math.sin(p.meleeAngle) * reach * 0.6, 26, 'rgba(255,240,200,0.9)', 0.22);
@@ -857,7 +893,7 @@ export class Game {
 
     const dToP = Math.hypot(p.x - e.x, p.y - e.y);
     const toP = angleTo(e.x, e.y, p.x, p.y);
-    e.aim = approachAngle(e.aim, toP, 5 * dt);
+    e.aim = approachAngle(e.aim, toP, 5 * (0.7 + this.playerNoise * 0.3) * dt);
     e.face = dampAngle(e.face, toP, 7, dt);
 
     // Desired movement.
@@ -871,7 +907,8 @@ export class Game {
       if (e.t <= 0) {
         this.enemyFire(e);
         e.state = 'seek';
-        e.cd = def.fireCd * (0.75 + Math.random() * 0.6);
+        // A suppressed gun means they hesitate before the next one.
+        e.cd = def.fireCd * (0.75 + Math.random() * 0.6) * (0.65 + this.playerNoise * 0.35);
         e.laser = 0;
       }
     } else if (e.state === 'seek') {
@@ -1067,15 +1104,27 @@ export class Game {
       this.camera.addPunch(0.1);
     }
 
-    // Drops.
+    // Drops. The men leave their guns; the heavy ones leave fitted ones.
     const drops = e.isBoss ? 8 : 1 + (Math.random() < 0.35 ? 1 : 0);
     for (let i = 0; i < drops; i++) this.dropPickup(e.x, e.y, 'coin');
     if (Math.random() < (e.isBoss ? 1 : 0.34)) this.dropPickup(e.x, e.y, 'ammo');
     if (Math.random() < (e.isBoss ? 1 : 0.07)) this.dropPickup(e.x, e.y, 'health');
-    if (e.isBoss && Math.random() < 0.8) this.dropPickup(e.x, e.y, 'weapon');
+    const gunChance = e.isBoss ? 1 : e.kind === 'rusher' ? 0.04 : 0.16;
+    if (Math.random() < gunChance) {
+      const gun = dropGunFor(e.kind, this.roomIndex, Math.random);
+      if (gun) this.dropPickup(e.x, e.y, 'weapon', undefined, gun.id, gun.mods);
+    }
+    // Somebody was carrying spare parts.
+    if (!e.isBoss && Math.random() < 0.1) {
+      const mod = pickMods(1, this.roomIndex, Math.random)[0];
+      if (mod) this.dropPickup(e.x, e.y, 'mod', mod);
+    }
   }
 
-  private dropPickup(x: number, y: number, kind: Pickup['kind']) {
+  private dropPickup(
+    x: number, y: number, kind: Pickup['kind'],
+    modId?: string, weaponId?: string, mods?: string[], gearId?: string,
+  ) {
     const a = Math.random() * TAU;
     const s = 60 + Math.random() * 120;
     this.pickups.push({
@@ -1083,8 +1132,11 @@ export class Game {
       x, y,
       vx: Math.cos(a) * s, vy: Math.sin(a) * s,
       t: 0,
-      weaponId: kind === 'weapon' ? WEAPON_POOL[Math.floor(Math.random() * WEAPON_POOL.length)] : undefined,
-      value: kind === 'coin' ? 25 : kind === 'ammo' ? 1 : 22,
+      modId,
+      weaponId,
+      mods,
+      gearId,
+      value: kind === 'coin' ? 25 : kind === 'ammo' ? 1 : kind === 'health' ? 22 : 150,
     });
   }
 
@@ -1132,18 +1184,80 @@ export class Game {
         this.audio.coin();
         break;
       case 'weapon': {
-        const id = k.weaponId ?? 'tica';
-        const ws = makeWeapon(id);
-        ws.mag = Math.round(ws.def.mag * this.mods.mag);
-        ws.reserve = Math.round(ws.def.reserveMax * 0.7);
-        if (p.weapons.length < 2) p.weapons.push(ws);
-        else p.weapons[p.slot] = ws;
-        p.slot = p.weapons.length - 1;
+        const id = k.weaponId ?? WEAPON_POOL[Math.floor(Math.random() * WEAPON_POOL.length)];
+        const ws = makeWeapon(id, 0.7, k.mods ?? []);
+        pushKit(this.kit.guns, id);
+        for (const m of ws.mods) if (!this.kit.mods.includes(m)) pushKit(this.kit.mods, m);
+        const dropped = p.weapons.length >= 2 ? p.weapons[p.slot] : null;
+        if (p.weapons.length < 2) {
+          p.weapons.push(ws);
+          p.slot = p.weapons.length - 1;
+        } else {
+          // Put the old gun down where you were standing — unless it is the
+          // same gun unfitted, in which case just take the better one.
+          const sameGun = dropped && dropped.def.id === id && !dropped.mods.length;
+          p.weapons[p.slot] = ws;
+          if (sameGun) {
+            // A swap, not a find: the old gun goes nowhere.
+          } else if (dropped) {
+            this.dropPickup(p.x + 26, p.y + 20, 'weapon', undefined, dropped.def.id, dropped.mods);
+          }
+        }
         this.fx.text(p.x, p.y - 40, WEAPONS[id].name, '#f2d98a', 16);
+        if (ws.mods.length) {
+          this.fx.text(p.x, p.y - 60, ws.mods.map(attachmentTag).join(' + '), '#8fd6e6', 13);
+        }
+        this.audio.ui(true);
+        break;
+      }
+      case 'mod': {
+        const id = k.modId;
+        const a = id ? attachmentById(id) : undefined;
+        if (!a) break;
+        this.fitMod(a.id);
+        break;
+      }
+      case 'gear': {
+        const id = k.gearId;
+        if (!id) break;
+        const g = gearById(id);
+        this.applyGear(id);
+        this.kit.gear.push(id);
+        this.fx.text(p.x, p.y - 40, g?.name ?? id, '#f2d98a', 17);
+        this.fx.text(p.x, p.y - 62, g?.desc ?? '', '#c9c6bd', 12);
+        this.score += 150;
         this.audio.ui(true);
         break;
       }
     }
+  }
+
+  /**
+   * Fit a modifier: onto the gun in your hand if that slot is free, otherwise
+   * onto whichever gun you are carrying has one free, and failing that it
+   * replaces what was already there. Nothing is wasted.
+   */
+  private fitMod(id: string) {
+    const a = attachmentById(id);
+    if (!a) return;
+    const p = this.player;
+    const slotFree = (ws: typeof p.weapons[number]) => !ws.mods.some((m) => attachmentById(m)?.slot === a.slot);
+    let target = slotFree(p.weapons[p.slot]) ? p.weapons[p.slot] : null;
+    if (!target) target = p.weapons.find(slotFree) ?? null;
+    if (!target) {
+      target = p.weapons[p.slot];
+      const old = target.mods.find((m) => attachmentById(m)?.slot === a.slot);
+      if (old) target.mods.splice(target.mods.indexOf(old), 1);
+      target.mods.push(id);
+      this.fx.text(p.x, p.y - 40, `${a.name} — swapped`, '#8fd6e6', 15);
+    } else {
+      target.mods.push(id);
+      this.fx.text(p.x, p.y - 40, a.name, '#8fd6e6', 15);
+      this.fx.text(p.x, p.y - 60, a.desc, '#c9c6bd', 12);
+    }
+    if (!this.kit.mods.includes(id)) pushKit(this.kit.mods, id);
+    this.audio.reload(false);
+    this.audio.ui();
   }
 
   private updateDaisy(dt: number) {
@@ -1333,8 +1447,8 @@ export class Game {
     const r = this.room;
     if (r.cleared) {
       r.clearT += dt;
-      if (r.clearT > 1.5 && this.state === 'playing') {
-        this.openUpgrade();
+      if (r.clearT > 1.5 && !this.exit && this.state === 'playing') {
+        this.openExit();
       }
       return;
     }
@@ -1367,37 +1481,6 @@ export class Game {
     else if (r.damageTaken < 55) pts += 1;
     if (this.bestCombo >= 6) pts += 1;
     return pts >= 5 ? 'S' : pts >= 3 ? 'A' : pts >= 1 ? 'B' : 'C';
-  }
-
-  private openUpgrade() {
-    this.state = 'upgrade';
-    const pool = UPGRADES.filter((u) => {
-      if (u.id === 'daisy') return !this.hasDaisy;
-      if (u.id === 'marker') return this.markers < 2;
-      if (u.id === 'gun') return this.player.weapons.length < 2 || this.player.weapons.some((w) => w.def.tier < 3);
-      return true;
-    });
-    // Weighted pick of three distinct upgrades.
-    const weight = (u: Upgrade) => (u.rarity === 'common' ? 3 : u.rarity === 'rare' ? 1.6 : 0.8);
-    const picks: Upgrade[] = [];
-    const avail = [...pool];
-    for (let i = 0; i < 3 && avail.length; i++) {
-      let total = 0;
-      for (const u of avail) total += weight(u);
-      let roll = Math.random() * total;
-      let idx = 0;
-      for (let j = 0; j < avail.length; j++) {
-        roll -= weight(avail[j]);
-        if (roll <= 0) {
-          idx = j;
-          break;
-        }
-      }
-      picks.push(avail.splice(idx, 1)[0]);
-    }
-    this.choices = picks;
-    this.hoverChoice = -1;
-    this.audio.ui(true);
   }
 
   // --------------------------------------------------------------------------
@@ -1454,6 +1537,8 @@ export class Game {
     for (const k of this.pickups) {
       items.push({ y: k.y, draw: () => this.drawPickup(ctx, k, time) });
     }
+
+    if (this.exit) this.drawExit(ctx, time);
 
     for (const e of this.enemies) {
       items.push({ y: e.y + (e.alive ? 0 : -1), draw: () => this.drawEnemy(ctx, e, time) });
@@ -1562,9 +1647,24 @@ export class Game {
 
   private drawPickup(ctx: CanvasRenderingContext2D, k: Pickup, time: number) {
     const bob = Math.sin(time * 4 + k.x) * 2;
+    const find = k.kind === 'weapon' || k.kind === 'mod' || k.kind === 'gear';
     ctx.save();
     ctx.translate(k.x, k.y + bob);
-    drawShadow(ctx, 0, 4, 7, 0.25);
+    drawShadow(ctx, 0, 4, find ? 11 : 7, 0.25);
+    if (find) {
+      // Anything worth walking over gets a slow pulse of light.
+      const pulse = 0.5 + Math.sin(time * 3 + k.x) * 0.5;
+      const col = k.kind === 'mod' ? '#8fd6e6' : '#e8b54a';
+      this.glows.push({ x: k.x, y: k.y, r: 52 + pulse * 16, color: col, a: 0.22 + pulse * 0.12 });
+      ctx.save();
+      ctx.globalAlpha = 0.25 + pulse * 0.25;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 3, 16 + pulse * 3, 7 + pulse * 1.5, 0, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
     if (k.kind === 'coin') {
       ctx.fillStyle = '#e8b54a';
       ctx.beginPath();
@@ -1590,15 +1690,107 @@ export class Game {
       ctx.fillStyle = '#8d1f24';
       ctx.fillRect(-1.6, -5, 3.2, 10);
       ctx.fillRect(-5, -1.6, 10, 3.2);
+    } else if (k.kind === 'weapon') {
+      // A gun on the floor: slide, grip, and a magazine if it has one fitted.
+      const def = WEAPONS[k.weaponId ?? ''];
+      const big = (def?.mag ?? 14) > 20;
+      ctx.save();
+      ctx.scale(1.4, 1.4);
+      ctx.rotate(-0.5);
+      ctx.fillStyle = '#20232a';
+      roundRect(ctx, -14, -4.5, big ? 32 : 23, 7, 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(242,217,138,0.75)';
+      ctx.lineWidth = 1;
+      roundRect(ctx, -14, -4.5, big ? 32 : 23, 7, 2);
+      ctx.stroke();
+      ctx.fillStyle = '#20232a';
+      ctx.save();
+      ctx.rotate(0.5);
+      roundRect(ctx, -6.5, 0, 6.5, 11, 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#f2d98a';
+      ctx.fillRect(big ? 13 : 4, -4.5, 4, 2.4);
+      if (k.mods?.length) {
+        ctx.fillStyle = '#8fd6e6';
+        ctx.fillRect(-2, -8.5, 11, 3.4);
+      }
+      ctx.restore();
+      if (def) {
+        this.text(ctx, def.name, k.x, k.y - 26, {
+          size: 10, color: '#f2d98a', align: 'center', spacing: '2px', alpha: 0.8,
+        });
+      }
+    } else if (k.kind === 'mod') {
+      // A parts box: an open crate with something machined in it.
+      ctx.fillStyle = '#3b2f26';
+      roundRect(ctx, -11, -7, 22, 15, 2);
+      ctx.fill();
+      ctx.fillStyle = '#574538';
+      roundRect(ctx, -11, -9, 22, 5, 2);
+      ctx.fill();
+      ctx.fillStyle = '#8fd6e6';
+      ctx.fillRect(-6, -3, 12, 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.fillRect(-6, 1, 5, 2);
     } else {
-      ctx.fillStyle = '#22242b';
-      ctx.fillRect(-11, -2, 22, 4);
-      ctx.fillRect(-4, 0, 5, 8);
+      // Gear: a wrapped parcel with a ribbon.
+      ctx.fillStyle = '#2b2e37';
+      roundRect(ctx, -10, -9, 20, 18, 3);
+      ctx.fill();
       ctx.fillStyle = '#e8b54a';
-      ctx.fillRect(6, -2, 5, 1.4);
-      this.glows.push({ x: k.x, y: k.y, r: 60, color: '#e8b54a', a: 0.3 });
+      ctx.fillRect(-1.5, -9, 3, 18);
+      ctx.fillRect(-10, -1.5, 20, 3);
+      ctx.fillStyle = '#f2d98a';
+      ctx.beginPath();
+      ctx.ellipse(0, -9, 5, 3, 0, 0, TAU);
+      ctx.fill();
     }
     ctx.restore();
+  }
+
+  /** The way out: a lit doorway on the floor of a cleared room. */
+  private drawExit(ctx: CanvasRenderingContext2D, time: number) {
+    const e = this.exit;
+    if (!e) return;
+    const pulse = 0.5 + Math.sin(time * 3.4) * 0.5;
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    // light pool
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 90);
+    g.addColorStop(0, `rgba(232,181,74,${0.2 + pulse * 0.12})`);
+    g.addColorStop(1, 'rgba(232,181,74,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 90, 52, 0, 0, TAU);
+    ctx.fill();
+    // ring
+    ctx.strokeStyle = `rgba(242,217,138,${0.45 + pulse * 0.3})`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 30 + pulse * 3, 14 + pulse * 1.5, 0, 0, TAU);
+    ctx.stroke();
+    // dwell ring while you stand in it
+    if (this.exitDwell > 0) {
+      ctx.strokeStyle = '#f2d98a';
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 30, 14, 0, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(this.exitDwell / 0.35, 0, 1));
+      ctx.stroke();
+    }
+    // an arrow pointing up out of the room
+    ctx.fillStyle = `rgba(242,217,138,${0.6 + pulse * 0.3})`;
+    ctx.beginPath();
+    ctx.moveTo(0, -48 - pulse * 4);
+    ctx.lineTo(-8, -36 - pulse * 4);
+    ctx.lineTo(8, -36 - pulse * 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    this.text(ctx, 'THE DOOR', e.x, e.y - 58 - pulse * 3, {
+      size: 11, color: '#f2d98a', align: 'center', spacing: '3px', alpha: 0.55 + pulse * 0.35,
+    });
   }
 
   private drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy, time: number) {
@@ -1810,7 +2002,7 @@ export class Game {
     if (this.state === 'title') return;
     const p = this.player;
     const ws = p.weapons[p.slot];
-    const cap = Math.round(ws.def.mag * this.mods.mag);
+    const cap = weaponStats(ws).mag;
 
     // --- top left: room info ---
     this.text(ctx, `FLOOR ${this.room.floor} · ROOM ${this.roomIndex + 1}`, 26, 40, { size: 13, color: '#9aa0ad', spacing: '2px' });
@@ -1920,7 +2112,14 @@ export class Game {
     // --- bottom centre: weapon ---
     const wx = this.vw / 2;
     const wy = this.vh - 52;
-    this.text(ctx, ws.def.name, wx, wy - 14, { size: 14, color: '#e8e6df', align: 'center', spacing: '3px' });
+    this.text(ctx, ws.def.name, wx, wy - 30, { size: 14, color: '#e8e6df', align: 'center', spacing: '3px' });
+    // What has been fitted to it.
+    if (ws.mods.length) {
+      this.text(
+        ctx, ws.mods.map(attachmentTag).join('  ·  '), wx, wy - 14,
+        { size: 10, color: '#8fd6e6', align: 'center', spacing: '2px' },
+      );
+    }
     // magazine pips
     const pipW = Math.min(11, 240 / Math.max(1, cap));
     const totalW = cap * pipW;
@@ -1952,8 +2151,8 @@ export class Game {
     // weapon slots
     if (p.weapons.length > 1) {
       p.weapons.forEach((w, i) => {
-        const label = `${i + 1} ${w.def.name}`;
-        this.text(ctx, label, 26, this.vh - 140 + i * 18, {
+        const label = `${i + 1} ${w.def.name}${w.mods.length ? `  [${w.mods.map(attachmentTag).join(' ')}]` : ''}`;
+        this.text(ctx, label, 26, this.vh - 176 + i * 18, {
           size: 11, color: i === p.slot ? '#f2d98a' : '#6b6f7d', spacing: '1px',
         });
       });
@@ -2014,7 +2213,6 @@ export class Game {
   private drawOverlays(ctx: CanvasRenderingContext2D) {
     if (this.state === 'title') this.drawTitle(ctx);
     else if (this.state === 'paused') this.drawPaused(ctx);
-    else if (this.state === 'upgrade') this.drawUpgrade(ctx);
     else if (this.state === 'gameover') this.drawGameOver(ctx);
   }
 
@@ -2080,59 +2278,16 @@ export class Game {
     this.text(ctx, `SCORE ${this.score}   ·   FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}   ·   KILLS ${this.kills}`, cx, this.vh / 2 + 34, {
       size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
     });
-    if (this.takenUpgrades.length) {
-      const names = this.takenUpgrades.map((id) => UPGRADES.find((u) => u.id === id)?.name ?? id).join('  ·  ');
-      this.text(ctx, names.slice(0, 120), cx, this.vh / 2 + 62, { size: 11, color: '#6b6f7d', align: 'center', spacing: '1px' });
+    if (this.kit.guns.length || this.kit.mods.length || this.kit.gear.length) {
+      const kit = [
+        ...this.kit.guns.map((id) => WEAPONS[id]?.name ?? id),
+        ...this.kit.mods.map((id) => attachmentTag(id)),
+        ...this.kit.gear.map((id) => gearById(id)?.name ?? id),
+      ].join('  ·  ');
+      this.text(ctx, `FOUND: ${kit.slice(0, 150)}`, cx, this.vh / 2 + 62, {
+        size: 11, color: '#6b6f7d', align: 'center', spacing: '1px',
+      });
     }
-  }
-
-  private drawUpgrade(ctx: CanvasRenderingContext2D) {
-    this.veil(ctx, 0.72);
-    const cx = this.vw / 2;
-    this.text(ctx, 'THE CONTINENTAL', cx, this.vh / 2 - 130, { size: 15, color: '#e8b54a', align: 'center', spacing: '8px' });
-    this.text(ctx, 'CHOOSE ONE', cx, this.vh / 2 - 96, { size: 30, color: '#f4f2ea', align: 'center', spacing: '6px' });
-
-    const rects = this.cardRects();
-    const colOf = (r: Upgrade['rarity']) => (r === 'legend' ? '#f2d98a' : r === 'rare' ? '#9ab6d6' : '#b9b4a6');
-    this.choices.forEach((u, i) => {
-      const r = rects[i];
-      const hover = this.hoverChoice === i;
-      ctx.save();
-      ctx.fillStyle = hover ? 'rgba(30,32,40,0.98)' : 'rgba(18,20,26,0.94)';
-      roundRect(ctx, r.x, r.y, r.w, r.h, 10);
-      ctx.fill();
-      ctx.strokeStyle = hover ? colOf(u.rarity) : 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = hover ? 2.5 : 1.2;
-      roundRect(ctx, r.x, r.y, r.w, r.h, 10);
-      ctx.stroke();
-      ctx.restore();
-
-      this.text(ctx, `${i + 1}`, r.x + 16, r.y + 30, { size: 13, color: '#6b6f7d', spacing: '2px' });
-      this.text(ctx, u.rarity.toUpperCase(), r.x + r.w - 16, r.y + 30, { size: 10, color: colOf(u.rarity), align: 'right', spacing: '3px' });
-      // word wrap the description
-      const words = u.desc.split(' ');
-      let line = '';
-      let ly = r.y + 96;
-      const lines: string[] = [];
-      for (const w of words) {
-        if ((line + w).length > 22) {
-          lines.push(line.trim());
-          line = '';
-        }
-        line += `${w} `;
-      }
-      if (line.trim()) lines.push(line.trim());
-      lines.slice(0, 3).forEach((l, k) => {
-        this.text(ctx, l, r.x + 18, ly + k * 20, { size: 13, color: '#c9c6bd', spacing: '0.5px' });
-      });
-      // name is drawn last so it sits on top
-      const nameLines = u.name.length > 16 ? [u.name.slice(0, 15), u.name.slice(15)] : [u.name];
-      nameLines.forEach((l, k) => {
-        this.text(ctx, l, r.x + 18, r.y + 62 + k * 26, { size: 20, color: colOf(u.rarity), spacing: '1px' });
-      });
-    });
-
-    this.text(ctx, 'CLICK OR PRESS 1 · 2 · 3', cx, this.vh / 2 + 190, { size: 12, color: '#9aa0ad', align: 'center', spacing: '4px' });
   }
 
   private drawGameOver(ctx: CanvasRenderingContext2D) {

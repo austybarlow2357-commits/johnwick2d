@@ -103,7 +103,7 @@ export interface Bullet {
   trail: number;
 }
 
-export type PickupKind = 'coin' | 'ammo' | 'health' | 'weapon';
+export type PickupKind = 'coin' | 'ammo' | 'health' | 'weapon' | 'mod' | 'gear';
 
 export interface Pickup {
   kind: PickupKind;
@@ -113,7 +113,45 @@ export interface Pickup {
   vy: number;
   t: number;
   weaponId?: string;
+  /** Mods already fitted to a dropped gun. */
+  mods?: string[];
+  modId?: string;
+  gearId?: string;
   value: number;
+}
+
+export type AttachmentSlot = 'mag' | 'muzzle' | 'optic' | 'grip' | 'ammo' | 'holster';
+
+/**
+ * A modifier found on, or stripped from, a gun. Every field is a multiplier on
+ * the weapon's own number, except `pierce`, which is additive.
+ */
+export interface Attachment {
+  id: string;
+  name: string;
+  /** Short label for the HUD. */
+  tag: string;
+  desc: string;
+  slot: AttachmentSlot;
+  rarity: 'common' | 'rare';
+  mag?: number;
+  reload?: number;
+  dmg?: number;
+  spread?: number;
+  rpm?: number;
+  knock?: number;
+  recoil?: number;
+  shake?: number;
+  speed?: number;
+  pierce?: number;
+  noise?: number;
+}
+
+export interface GearItem {
+  id: string;
+  name: string;
+  desc: string;
+  rarity: 'common' | 'rare';
 }
 
 export interface Particle {
@@ -221,6 +259,8 @@ export interface WeaponState {
   def: WeaponDef;
   mag: number;
   reserve: number;
+  /** Fitted modifier ids, one per slot. */
+  mods: string[];
 }
 
 export interface PlayerState {

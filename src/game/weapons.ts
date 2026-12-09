@@ -110,12 +110,13 @@ export const WEAPONS: Record<string, WeaponDef> = {
 
 export const STARTER_WEAPON = 'pipergun';
 
-export function makeWeapon(id: string, fillRatio = 1): WeaponState {
+export function makeWeapon(id: string, fillRatio = 1, mods: string[] = []): WeaponState {
   const def = WEAPONS[id] ?? WEAPONS[STARTER_WEAPON];
   return {
     def,
     mag: Math.round(def.mag * fillRatio),
     reserve: Math.round(def.reserveMax * fillRatio),
+    mods: [...mods],
   };
 }
 
