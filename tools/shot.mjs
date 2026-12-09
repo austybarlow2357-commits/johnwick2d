@@ -103,6 +103,8 @@ try {
   }
   const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
   await writeFile(file, Buffer.from(shot.data, 'base64'));
+  // Late probes (setTimeout chains) may still be reporting; give them a beat.
+  await sleep(4400);
   const probe = await send('Runtime.evaluate', {
     expression:
       'JSON.stringify({state:window.__game&&window.__game.state,rooms:window.__game&&window.__game.roomsCleared,enemies:window.__game&&window.__game.enemies.length,fps:window.__fps,errors:window.__errors})',

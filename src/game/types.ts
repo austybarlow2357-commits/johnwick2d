@@ -28,7 +28,11 @@ export type PropKind =
   | 'car'
   | 'statue'
   | 'railing'
-  | 'sign';
+  | 'sign'
+  | 'wall'
+  | 'desk'
+  | 'sofa'
+  | 'stool';
 
 export interface Prop {
   id: number;
@@ -65,7 +69,7 @@ export interface Enemy {
   maxHp: number;
   aim: number;
   face: number;
-  state: 'spawn' | 'seek' | 'telegraph' | 'fire' | 'stun' | 'dead';
+  state: 'spawn' | 'seek' | 'telegraph' | 'fire' | 'stun' | 'dead' | 'search' | 'patrol';
   t: number;
   cd: number;
   stun: number;
@@ -86,6 +90,18 @@ export interface Enemy {
   barkCd: number;
   isBoss?: boolean;
   bossPhase?: number;
+  /** The angle the killing shot travelled — the body falls along it. */
+  fallDir: number;
+  seeRange: number;
+  lastSeenX: number;
+  lastSeenY: number;
+  loseT: number;
+  searchT: number;
+  wpX: number;
+  wpY: number;
+  wpT: number;
+  scanT: number;
+  spotT: number;
 }
 
 export interface Bullet {
@@ -231,6 +247,9 @@ export interface Room {
   damageTaken: number;
   floorCanvas: HTMLCanvasElement | null;
   name: string;
+  /** Where the next door leads — the exit door is themed for it. */
+  nextName: string;
+  nextBiome: Biome;
 }
 
 export interface WeaponDef {

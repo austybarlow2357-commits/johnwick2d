@@ -7,8 +7,8 @@ import { Input } from '../core/input.js';
 import { Audio } from '../core/audio.js';
 import { DecalLayer } from '../render/decals.js';
 import { Lighting, glow } from '../render/lighting.js';
-import { drawProp, propShadow, roundRect } from '../render/props.js';
-import { drawCorgi, drawHumanoid, drawShadow } from '../render/characters.js';
+import { drawProp, propShadow, roundRect, themedDoor } from '../render/props.js';
+import { drawCorgi, drawCorpse, drawHumanoid, drawShadow } from '../render/characters.js';
 import { ENEMIES, JOHN } from '../data/palette.js';
 import { STARTER_WEAPON, WEAPONS, WEAPON_POOL, makeWeapon } from './weapons.js';
 import {
@@ -17,7 +17,7 @@ import {
 } from './loot.js';
 import { generateRoom } from './roomgen.js';
 import { FX } from './fx.js';
-import { clampToRoom, rayHitProp, resolveCircleProps } from './physics.js';
+import { clampToRoom, propAt, rayHitProp, resolveCircleProps } from './physics.js';
 
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -94,7 +94,7 @@ export class Game {
   /** Everything found this run, for the end-of-run card. */
   kit: { guns: string[]; mods: string[]; gear: string[] } = { guns: [], mods: [], gear: [] };
   /** Where the way out is, once the room is clear. */
-  exit: { x: number; y: number; t: number } | null = null;
+  exit: { x: number; y: number; t: number; dx: number; dy: number; side: 'n' | 's' | 'e' | 'w' } | null = null;
   exitDwell = 0;
   /**
    * How far the last shot carried: 1 for an unsuppressed gun, lower with a
@@ -381,7 +381,7 @@ export class Game {
     else if (best.side === 's') y -= inward;
     else if (best.side === 'w') x += inward;
     else x -= inward;
-    this.exit = { x, y, t: 0 };
+    this.exit = { x, y, t: 0, dx: best.x, dy: best.y, side: best.side };
     this.exitDwell = 0;
     this.spawnRoomLoot();
     this.banner = {
@@ -827,7 +827,23 @@ export class Game {
       barkCd: 0,
       isBoss,
       bossPhase: 0,
+      fallDir: 0,
+      seeRange: def.seeRange,
+      lastSeenX: x,
+      lastSeenY: y,
+      loseT: 0,
+      searchT: 0,
+      wpX: x,
+      wpY: y,
+      wpT: 0.5 + Math.random() * 2,
+      scanT: Math.random() * 6,
+      spotT: 0,
     };
+    // If he can already see you, he comes. If not, he starts looking.
+    const sees = Math.hypot(this.player.x - x, this.player.y - y) < def.seeRange
+      && this.hasLOS(e, this.player.x, this.player.y);
+    e.state = sees ? 'seek' : 'patrol';
+    if (!sees) this.pickWaypoint(e);
     this.enemies.push(e);
     this.fx.ring(x, y, 30, 'rgba(255,120,120,0.8)', 0.4);
     if (isBoss) {
@@ -907,8 +923,25 @@ export class Game {
 
     const dToP = Math.hypot(p.x - e.x, p.y - e.y);
     const toP = angleTo(e.x, e.y, p.x, p.y);
-    e.aim = approachAngle(e.aim, toP, 5 * (0.7 + this.playerNoise * 0.3) * dt);
-    e.face = dampAngle(e.face, toP, 7, dt);
+
+    // Sight has a range, and walls get a say. What he last saw you at is where
+    // he goes looking when you slip behind cover or out of distance.
+    const sees = dToP < e.seeRange && this.hasLOS(e, p.x, p.y);
+    if (sees) {
+      if (e.state !== 'seek' && e.state !== 'telegraph') {
+        this.fx.text(e.x, e.y - e.r * 2.8, '!', '#ffd36a', 19);
+      }
+      e.state = e.state === 'telegraph' ? 'telegraph' : 'seek';
+      e.lastSeenX = p.x;
+      e.lastSeenY = p.y;
+      e.loseT = 0;
+    }
+    if (e.spotT > 0) e.spotT -= dt;
+
+    if (e.state === 'seek' || e.state === 'telegraph') {
+      e.aim = approachAngle(e.aim, toP, 5 * (0.7 + this.playerNoise * 0.3) * dt);
+      e.face = dampAngle(e.face, toP, 7, dt);
+    }
 
     // Desired movement.
     let mvx = 0;
@@ -978,6 +1011,56 @@ export class Game {
         mvx = 0;
         mvy = 0;
       }
+
+      // Lost you? Give it half a beat, then go and look where you were.
+      if (!sees) {
+        e.loseT += dt;
+        if (e.loseT > 0.55) {
+          e.state = 'search';
+          e.searchT = 3.4;
+          e.scanT = 0;
+          this.fx.text(e.x, e.y - e.r * 2.8, '?', '#9aa0ad', 17);
+        }
+      }
+    } else if (e.state === 'patrol') {
+      // Nobody has seen you. He walks his patch with his head on a swivel.
+      e.wpT -= dt;
+      const dwp = Math.hypot(e.wpX - e.x, e.wpY - e.y);
+      if (dwp < 36 || e.wpT <= 0) this.pickWaypoint(e);
+      const a = angleTo(e.x, e.y, e.wpX, e.wpY);
+      mvx = Math.cos(a) * 0.62;
+      mvy = Math.sin(a) * 0.62;
+      e.scanT += dt;
+      const look = a + Math.sin(e.scanT * 2.1) * 0.55;
+      e.aim = approachAngle(e.aim, look, 4 * dt);
+      e.face = dampAngle(e.face, look, 5, dt);
+    } else if (e.state === 'search') {
+      // You slipped away. He goes to where he last saw you, then looks around.
+      const dls = Math.hypot(e.lastSeenX - e.x, e.lastSeenY - e.y);
+      if (dls > 34) {
+        const a = angleTo(e.x, e.y, e.lastSeenX, e.lastSeenY);
+        mvx = Math.cos(a);
+        mvy = Math.sin(a);
+        e.aim = approachAngle(e.aim, a, 6 * dt);
+        e.face = dampAngle(e.face, a, 6, dt);
+        e.searchT = Math.max(e.searchT, 1.4);
+      } else {
+        e.searchT -= dt;
+        e.scanT += dt;
+        const look = e.face + Math.sin(e.scanT * 2.8) * 1.15;
+        e.aim = approachAngle(e.aim, look, 5 * dt);
+        e.face = dampAngle(e.face, look, 4.5, dt);
+        if (e.searchT <= 0) {
+          e.state = 'patrol';
+          this.pickWaypoint(e);
+        }
+      }
+    }
+
+    const mm = Math.hypot(mvx, mvy);
+    if (mm > 1.01) {
+      mvx /= mm;
+      mvy /= mm;
     }
 
     const sp = e.speed * (e.state === 'telegraph' ? 0.25 : 1);
@@ -1006,6 +1089,25 @@ export class Game {
     const a = angleTo(e.x, e.y, tx, ty);
     const d = Math.hypot(tx - e.x, ty - e.y);
     return rayHitProp(e.x, e.y, Math.cos(a), Math.sin(a), d, this.room.props) === null;
+  }
+
+  /** A wander target for an enemy who has not seen you — clear of the walls. */
+  private pickWaypoint(e: Enemy) {
+    const r = this.room;
+    for (let i = 0; i < 14; i++) {
+      const x = 130 + Math.random() * (r.w - 260);
+      const y = 130 + Math.random() * (r.h - 260);
+      const at = propAt(x, y, r.props);
+      if (!at || !at.solid) {
+        e.wpX = x;
+        e.wpY = y;
+        e.wpT = 2.5 + Math.random() * 4;
+        return;
+      }
+    }
+    e.wpX = e.x;
+    e.wpY = e.y;
+    e.wpT = 2;
   }
 
   private enemyFire(e: Enemy) {
@@ -1081,6 +1183,8 @@ export class Game {
   private killEnemy(e: Enemy, dir: number) {
     e.alive = false;
     e.deathT = 0;
+    // The body will fall along the line the bullet travelled.
+    e.fallDir = dir;
     this.kills++;
     this.player.kills++;
     this.room.kills++;
@@ -1786,6 +1890,8 @@ export class Game {
     const e = this.exit;
     if (!e) return;
     const pulse = 0.5 + Math.sin(time * 3.4) * 0.5;
+    // The door itself, dressed for the room it leads to.
+    themedDoor(ctx, e.dx, e.dy, e.side, this.room.nextBiome);
     ctx.save();
     ctx.translate(e.x, e.y);
     // light pool
@@ -1822,10 +1928,21 @@ export class Game {
     this.text(ctx, 'THE DOOR', e.x, e.y - 58 - pulse * 3, {
       size: 11, color: '#f2d98a', align: 'center', spacing: '3px', alpha: 0.55 + pulse * 0.35,
     });
+    this.text(ctx, `NEXT — ${this.room.nextName}`, e.x, e.y - 44 - pulse * 3, {
+      size: 9, color: '#9aa0ad', align: 'center', spacing: '2px', alpha: 0.6 + pulse * 0.25,
+    });
   }
 
   private drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy, time: number) {
     const dead = e.alive ? 0 : e.deathT;
+    if (!e.alive && e.deathT >= 1) {
+      // The fall has settled. What is left is a body, lying where it fell.
+      drawCorpse(ctx, {
+        x: e.x, y: e.y, dir: e.fallDir, r: e.r, suit: e.suit, kind: e.kind,
+        scale: e.isBoss ? 1.1 : 1, gun: e.weapon !== 'none',
+      });
+      return;
+    }
     // Telegraph tell.
     if (e.state === 'telegraph' && e.alive) {
       const k = e.laser;
@@ -1872,6 +1989,7 @@ export class Game {
       moving: Math.hypot(e.vx, e.vy) > 24,
       flash: e.hitFlash,
       dead,
+      fallDir: e.fallDir,
       rim: e.isBoss ? '#ffd98a' : '#cfe0ff',
       scale: e.isBoss ? 1.1 : 1,
       shadow: e.alive,

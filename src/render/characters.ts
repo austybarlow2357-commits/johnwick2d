@@ -33,6 +33,8 @@ export interface HumanoidOpts {
   moving: boolean;
   flash?: number;
   dead?: number;
+  /** The angle the killing shot travelled — the body folds along it. */
+  fallDir?: number;
   rim?: string;
   scale?: number;
   shadow?: boolean;
@@ -325,11 +327,13 @@ export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
   ctx.save();
   ctx.translate(o.x, o.y);
   if (dead > 0) {
-    // He does not spin. He folds: the coat spreads, the arms go limp, the whole
-    // thing settles into the floor.
-    ctx.globalAlpha = 1 - dead * 0.8;
-    ctx.rotate(dead * 0.55);
-    ctx.scale(1 + dead * 0.3, 1 - dead * 0.32);
+    // He does not spin. He folds over along the line the bullet travelled:
+    // shot from the front he lands on his back, shot from behind he lands on
+    // his face, shot from the side he lands sideways. Then he stays.
+    const e = dead * dead * (3 - 2 * dead); // smoothstep
+    ctx.globalAlpha = 1 - e * 0.12;
+    ctx.rotate(e * (o.fallDir ?? o.face));
+    ctx.scale(1 + e * 0.24, 1 - e * 0.3);
   }
 
   const bob = o.moving ? Math.sin(o.walkPhase) * 1.5 * s : Math.sin(o.walkPhase * 0.4) * 0.35 * s;
@@ -643,7 +647,8 @@ export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
   // of hair gets that right; arcs and pie slices do not.
   // ---------------------------------------------------------------------------
   const hy = bob - r * 0.04;
-  const hr = r * b.head;
+  // Big heads. It is a top-down game — the head is the part you read.
+  const hr = r * b.head * 1.34;
   ctx.save();
   ctx.translate(-Math.cos(o.face) * r * 0.16, -Math.sin(o.face) * r * 0.16 + hy);
 
@@ -893,4 +898,220 @@ export function drawCorgi(
   ctx.arc(6, 0, 6.4, -1.1, 1.1);
   ctx.stroke();
   ctx.restore();
+}
+// ---------------------------------------------------------------------------
+// the body he leaves behind
+// ---------------------------------------------------------------------------
+
+export interface CorpseOpts {
+  x: number;
+  y: number;
+  /** World angle of the killing shot. He lies along it, head at the far end. */
+  dir: number;
+  r: number;
+  suit: Suit;
+  kind?: EnemyKind | 'john';
+  scale?: number;
+  /** He was carrying — the gun ends up in his flung hand. */
+  gun?: boolean;
+}
+
+/**
+ * A man at rest, seen from above: lying along the line the bullet travelled,
+ * coat spread, one arm flung, the other across his chest, hat over his face.
+ * Drawn once the fall animation has settled; the floor keeps him until the
+ * room changes.
+ */
+export function drawCorpse(ctx: CanvasRenderingContext2D, o: CorpseOpts) {
+  const s = o.scale ?? 1;
+  const r = o.r * s;
+  const b = buildFor(o.kind);
+  const shoulder = r * b.shoulder;
+
+  ctx.save();
+  ctx.translate(o.x, o.y);
+
+  // the shadow the whole body throws, elongated along him
+  ctx.save();
+  ctx.globalAlpha = 0.26;
+  ctx.fillStyle = '#000';
+  ctx.rotate(o.dir);
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.1, r * 0.24, r * 2.15, r * 0.95, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.rotate(o.dir); // +x is where he fell — the head end
+
+  const jacket = o.suit.jacket;
+
+  // a long coat spreads out behind him, the way it does when he is standing
+  if (b.coat > 0.02) {
+    ctx.fillStyle = shade(jacket, -8);
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.3, side * shoulder * 0.4);
+      ctx.quadraticCurveTo(
+        -r * 1.5, side * shoulder * (0.9 + b.coat * 0.5),
+        -r * 1.9, side * shoulder * 0.2,
+      );
+      ctx.quadraticCurveTo(-r * 1.1, side * shoulder * 0.12, -r * 0.3, side * shoulder * 0.12);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // legs trailing behind, one straight, one knee bent up
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = shade(jacket, -16);
+  ctx.lineWidth = r * 0.34;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.45, -shoulder * 0.3);
+  ctx.lineTo(-r * 1.6, -shoulder * 0.44);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.45, shoulder * 0.3);
+  ctx.quadraticCurveTo(-r * 1.05, shoulder * 0.52, -r * 1.3, shoulder * 0.82);
+  ctx.stroke();
+  ctx.fillStyle = '#17181d';
+  blob(ctx, -r * 1.68, -shoulder * 0.46, r * 0.21, r * 0.13, -0.15);
+  blob(ctx, -r * 1.36, shoulder * 0.88, r * 0.21, r * 0.13, 0.5);
+
+  // the torso, on its back
+  ctx.fillStyle = jacket;
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.18, 0, r * 1.08, shoulder * 0.94, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.18, 0, r * 1.08, shoulder * 0.94, 0, 0, Math.PI * 2);
+  ctx.clip();
+  const lg = ctx.createLinearGradient(0, -shoulder, 0, shoulder);
+  lg.addColorStop(0, 'rgba(255,255,255,0.07)');
+  lg.addColorStop(0.55, 'rgba(0,0,0,0.05)');
+  lg.addColorStop(1, 'rgba(0,0,0,0.4)');
+  ctx.fillStyle = lg;
+  ctx.fillRect(-r * 1.4, -shoulder * 1.2, r * 2.6, shoulder * 2.4);
+  // the shirt front and lapels, chest up
+  ctx.fillStyle = o.suit.shirt;
+  ctx.beginPath();
+  ctx.moveTo(r * 0.62, 0);
+  ctx.lineTo(r * 0.05, -shoulder * 0.5);
+  ctx.lineTo(r * 0.05, shoulder * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = shade(jacket, -22);
+  ctx.lineWidth = r * 0.16;
+  ctx.beginPath();
+  ctx.moveTo(r * 0.66, -shoulder * 0.1);
+  ctx.lineTo(r * 0.02, -shoulder * 0.62);
+  ctx.moveTo(r * 0.66, shoulder * 0.1);
+  ctx.lineTo(r * 0.02, shoulder * 0.62);
+  ctx.stroke();
+  // the tie, loosened and flung to one side
+  ctx.fillStyle = o.suit.tie;
+  ctx.beginPath();
+  ctx.moveTo(r * 0.3, shoulder * 0.1);
+  ctx.quadraticCurveTo(-r * 0.1, shoulder * 0.5, -r * 0.42, shoulder * 0.66);
+  ctx.lineTo(-r * 0.3, shoulder * 0.86);
+  ctx.quadraticCurveTo(r * 0.12, shoulder * 0.6, r * 0.44, shoulder * 0.24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // arms: one flung wide, one folded across the chest
+  ctx.strokeStyle = shade(jacket, -6);
+  ctx.lineWidth = r * 0.3;
+  ctx.beginPath();
+  ctx.moveTo(r * 0.16, -shoulder * 0.72);
+  ctx.quadraticCurveTo(r * 0.85, -shoulder * 1.42, r * 1.3, -shoulder * 1.18);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(r * 0.1, shoulder * 0.74);
+  ctx.quadraticCurveTo(-r * 0.42, shoulder * 1.12, -r * 0.72, shoulder * 0.5);
+  ctx.stroke();
+  ctx.fillStyle = shade(o.suit.skin, -8);
+  blob(ctx, r * 1.38, -shoulder * 1.14, r * 0.2, r * 0.17, 0.4);
+  blob(ctx, -r * 0.78, shoulder * 0.44, r * 0.2, r * 0.17, -0.5);
+  if (o.gun) {
+    // his gun, still in the hand that was holding it
+    ctx.save();
+    ctx.translate(r * 1.44, -shoulder * 1.2);
+    ctx.rotate(-0.7);
+    ctx.fillStyle = '#20232a';
+    rr2(ctx, -r * 0.1, -r * 0.08, r * 0.52, r * 0.18, r * 0.05);
+    ctx.fill();
+    rr2(ctx, -r * 0.08, 0, r * 0.16, r * 0.3, r * 0.04);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // the head, face up. Hair is the rim at the back of the skull; the face is
+  // all skin; the beard is the jaw rim; the hat, if he wore one, fell over it.
+  const hx = r * 1.06;
+  const hr = r * b.head * 1.34;
+  ctx.save();
+  ctx.translate(hx, 0);
+  if (b.hair !== 'bald') {
+    ctx.fillStyle = o.suit.hair;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, hr * 1.04, hr * 0.98, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = o.suit.skin;
+  ctx.beginPath();
+  ctx.ellipse(hr * 0.14, 0, hr * 0.9, hr * 0.86, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (b.beard) {
+    ctx.strokeStyle = o.suit.hair === '#14131a' ? '#241f1c' : shade(o.suit.hair, -14);
+    ctx.lineWidth = hr * 0.3;
+    ctx.beginPath();
+    ctx.ellipse(hr * 0.16, 0, hr * 0.78, hr * 0.74, 0, -1.15, 1.15);
+    ctx.stroke();
+  }
+  // closed eyes and a nose — he is not getting up
+  ctx.fillStyle = '#221a16';
+  ctx.beginPath();
+  ctx.arc(hr * 0.42, -hr * 0.3, hr * 0.09, 0, Math.PI * 2);
+  ctx.arc(hr * 0.42, hr * 0.3, hr * 0.09, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = shade(o.suit.skin, -12);
+  blob(ctx, hr * 0.62, 0, hr * 0.14, hr * 0.1, 0);
+
+  const hat = o.suit.hat === 'fedora' || o.suit.hat === 'cap' ? o.suit.hat : b.hat;
+  if (hat !== 'none') {
+    // the hat fell over his face, so it sits crooked and off-centre
+    ctx.save();
+    ctx.translate(-hr * 0.18, hr * 0.22);
+    ctx.rotate(0.5);
+    const fed = hat === 'fedora';
+    const tr = hr * (fed ? 1.34 : 1.22);
+    ctx.fillStyle = fed ? '#191a20' : shade(o.suit.jacket, -18);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, tr * (fed ? 1.18 : 1), tr * (fed ? 0.9 : 1), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = fed ? '#23242c' : shade(o.suit.jacket, -8);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, tr * 0.62, tr * 0.52, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (fed) {
+      ctx.fillStyle = '#0d0e12';
+      ctx.fillRect(-tr * 0.6, -tr * 0.1, tr * 1.2, tr * 0.2);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+
+  ctx.restore();
+}
+
+/** A tiny local rounded-rect so the corpse gun does not need an import. */
+function rr2(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }

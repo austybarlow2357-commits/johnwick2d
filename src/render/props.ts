@@ -57,18 +57,24 @@ export function propTint(kind: PropKind, biome: Biome): string {
   switch (kind) {
     case 'pillar':
     case 'statue':
+    case 'wall':
       return biome.stone;
     case 'table':
     case 'counter':
     case 'crate':
     case 'piano':
     case 'plant':
+    case 'desk':
       return biome.wood;
     case 'barrel':
     case 'railing':
     case 'car':
     case 'mirror':
       return biome.metal;
+    case 'sofa':
+      return shade(biome.accent, -18);
+    case 'stool':
+      return shade(biome.wood, -18);
     case 'sign':
     case 'chandelier':
       return biome.accent;
@@ -90,6 +96,152 @@ function groundShadow(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
 // ---------------------------------------------------------------------------
 // floor
 // ---------------------------------------------------------------------------
+
+/**
+ * A double door set into the wall band, swung open into the room — from above
+ * an open door reads as "you can walk through", and the dress says which house
+ * you are about to be shot in. Also used by the exit door in the world pass.
+ */
+export function themedDoor(
+  ctx: CanvasRenderingContext2D, x: number, y: number,
+  side: 'n' | 's' | 'e' | 'w', biome: Biome, scale = 1,
+) {
+  const dw = 168 * scale;
+  const band = 34 * scale;
+  const t = 12 * scale;
+  const L = dw * 0.47;
+  const open = 0.95; // how far the leaves stand open, radians from the wall
+
+  ctx.save();
+  ctx.translate(x, y);
+  // Local frame: the wall runs along x, the room is on +y.
+  if (side === 's') ctx.rotate(Math.PI);
+  else if (side === 'w') ctx.rotate(-Math.PI / 2);
+  else if (side === 'e') ctx.rotate(Math.PI / 2);
+
+  // the recess in the wall
+  ctx.fillStyle = shade(biome.wall, -56);
+  ctx.fillRect(-dw / 2 - 8 * scale, -band / 2 - 2, dw + 16 * scale, band + 6);
+  // jambs
+  ctx.fillStyle = shade(biome.wall, -24);
+  ctx.fillRect(-dw / 2 - 10 * scale, -band / 2 - 2, 10 * scale, band + 6);
+  ctx.fillRect(dw / 2, -band / 2 - 2, 10 * scale, band + 6);
+  // threshold strip in the house accent
+  ctx.fillStyle = biome.accent;
+  ctx.globalAlpha = 0.4;
+  ctx.fillRect(-dw / 2, -2 * scale, dw, 4 * scale);
+  ctx.globalAlpha = 1;
+
+  // the two leaves, swung into the room
+  for (const sideSign of [-1, 1]) {
+    const hx = sideSign * (dw / 2 - 4 * scale);
+    ctx.save();
+    ctx.translate(hx, 0);
+    // shadow the open leaf throws on the floor
+    ctx.save();
+    ctx.rotate(sideSign < 0 ? open : Math.PI - open);
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, -t, L, t * 2.4);
+    ctx.restore();
+
+    ctx.rotate(sideSign < 0 ? open : Math.PI - open);
+    let leaf: string;
+    let edge: string;
+    switch (biome.id) {
+      case 'osaka': leaf = '#8a7355'; edge = '#5d4c37'; break;
+      case 'berlin': leaf = shade(biome.metal, -8); edge = shade(biome.metal, -44); break;
+      case 'paris': leaf = shade(biome.wood, -20); edge = '#a8862f'; break;
+      default: leaf = shade(biome.wood, -26); edge = shade(biome.wood, -56); break;
+    }
+    ctx.fillStyle = leaf;
+    rr(ctx, 0, -t / 2, L, t, 2 * scale);
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1.4 * scale;
+    rr(ctx, 0, -t / 2, L, t, 2 * scale);
+    ctx.stroke();
+
+    if (biome.id === 'osaka') {
+      // shoji paper and lattice
+      ctx.fillStyle = '#efe9d8';
+      ctx.fillRect(4 * scale, -t / 2 + 2 * scale, L - 8 * scale, t - 4 * scale);
+      ctx.strokeStyle = edge;
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 4; i++) {
+        const px = (L * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(px, -t / 2 + 2 * scale);
+        ctx.lineTo(px, t / 2 - 2 * scale);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    } else if (biome.id === 'paris') {
+      // glass with a reflection
+      ctx.fillStyle = 'rgba(196,224,238,0.5)';
+      ctx.fillRect(4 * scale, -t / 2 + 2 * scale, L - 8 * scale, t - 4 * scale);
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+      ctx.lineWidth = 1.6 * scale;
+      ctx.beginPath();
+      ctx.moveTo(L * 0.2, t / 2 - 3 * scale);
+      ctx.lineTo(L * 0.55, -t / 2 + 3 * scale);
+      ctx.stroke();
+    } else if (biome.id === 'berlin') {
+      // rivets and a porthole
+      ctx.fillStyle = shade(biome.metal, 30);
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.arc(8 * scale + (i * (L - 16 * scale)) / 3, 0, 1.6 * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#10141c';
+      ctx.beginPath();
+      ctx.arc(L * 0.62, 0, t * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = shade(biome.metal, 36);
+      ctx.lineWidth = 1.4 * scale;
+      ctx.beginPath();
+      ctx.arc(L * 0.62, 0, t * 0.42, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // wood panels and a brass knob
+      ctx.strokeStyle = edge;
+      ctx.globalAlpha = 0.8;
+      ctx.lineWidth = 1.2 * scale;
+      rr(ctx, L * 0.12, -t / 2 + 2 * scale, L * 0.3, t - 4 * scale, 1.5 * scale);
+      ctx.stroke();
+      rr(ctx, L * 0.56, -t / 2 + 2 * scale, L * 0.3, t - 4 * scale, 1.5 * scale);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#d9b45c';
+      ctx.beginPath();
+      ctx.arc(L - 7 * scale, 0, 2.4 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // a plaque over the door
+  ctx.fillStyle = shade(biome.wall, -30);
+  rr(ctx, -34 * scale, -band / 2 - 12 * scale, 68 * scale, 11 * scale, 3 * scale);
+  ctx.fill();
+  ctx.fillStyle = biome.accent;
+  ctx.globalAlpha = 0.85;
+  rr(ctx, -28 * scale, -band / 2 - 10 * scale, 56 * scale, 7 * scale, 2 * scale);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+/** Places a themed door for a door position baked into a floor. */
+function drawFloorDoor(
+  ctx: CanvasRenderingContext2D, x: number, y: number, biome: Biome, h: number,
+) {
+  const side: 'n' | 's' | 'e' | 'w' =
+    y < 1 ? 'n' : y > h - 40 ? 's' : x < 1 ? 'w' : 'e';
+  themedDoor(ctx, x, y, side, biome);
+}
 
 /**
  * Bakes the whole room floor into an offscreen canvas once. Tile grid, marble
@@ -191,25 +343,9 @@ export function makeFloorCanvas(
   ctx.lineWidth = 6;
   ctx.strokeRect(3, 3, w - 6, h - 6);
 
-  // Door thresholds.
+  // Door thresholds — real doors now, themed to the house.
   for (const d of doors) {
-    const dw = 150;
-    ctx.save();
-    ctx.translate(d.x, d.y);
-    ctx.fillStyle = shade(biome.wall, -20);
-    if (Math.abs(d.y) < 1 || d.y > h - band - 1) {
-      ctx.fillRect(-dw / 2, -band / 2 - 4, dw, band + 8);
-    } else {
-      ctx.fillRect(-band / 2 - 4, -dw / 2, band + 8, dw);
-    }
-    ctx.fillStyle = biome.accent;
-    ctx.globalAlpha = 0.5;
-    if (Math.abs(d.y) < 1 || d.y > h - band - 1) {
-      ctx.fillRect(-dw / 2, -4, dw, 8);
-    } else {
-      ctx.fillRect(-4, -dw / 2, 8, dw);
-    }
-    ctx.restore();
+    drawFloorDoor(ctx, d.x, d.y, biome, h);
   }
   ctx.globalAlpha = 1;
 
@@ -482,6 +618,144 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
         ctx.fillRect(x - w / 2 + 14 + i * (w - 28) / 4, y - h / 2 - H + h / 2 - 4, (w - 28) / 4 - 8, 8);
       }
       ctx.restore();
+      break;
+    }
+    case 'wall': {
+      const H = p.height;
+      const horiz = w >= h;
+      // The wall body, then a coping light along the top and a shadowed skirt
+      // where it meets the floor, so interior walls read as architecture.
+      box(ctx, x, y, w, h, H, shade(p.tint, 34), shade(p.tint, -38), 3);
+      const ty = y - h / 2 - H;
+      ctx.fillStyle = shade(p.tint, 58);
+      ctx.globalAlpha = 0.55;
+      if (horiz) ctx.fillRect(x - w / 2 + 3, ty + 2.5, w - 6, 5);
+      else ctx.fillRect(x - w / 2 + 2.5, ty + 3, 5, h - 6);
+      ctx.globalAlpha = 1;
+      // panel seams
+      ctx.strokeStyle = shade(p.tint, -52);
+      ctx.globalAlpha = 0.4;
+      ctx.lineWidth = 2;
+      const seam = 96;
+      if (horiz) {
+        for (let px = x - w / 2 + seam; px < x + w / 2 - 20; px += seam) {
+          ctx.beginPath();
+          ctx.moveTo(px, ty + 6);
+          ctx.lineTo(px, ty + h - 4);
+          ctx.stroke();
+        }
+      } else {
+        for (let py = ty + seam; py < ty + h - 20; py += seam) {
+          ctx.beginPath();
+          ctx.moveTo(x - w / 2 + 5, py);
+          ctx.lineTo(x + w / 2 - 5, py);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+      // end posts, so a wall run has finished ends
+      ctx.fillStyle = shade(p.tint, -58);
+      if (horiz) {
+        ctx.fillRect(x - w / 2 - 3, y - h / 2 - H + 2, 8, h + H - 2);
+        ctx.fillRect(x + w / 2 - 5, y - h / 2 - H + 2, 8, h + H - 2);
+      } else {
+        ctx.fillRect(x - w / 2, y - h / 2 - H + 2, w, 8);
+        ctx.fillRect(x - w / 2, y + h / 2 - 10, w, 10);
+      }
+      break;
+    }
+    case 'desk': {
+      box(ctx, x, y, w, h, p.height, shade(p.tint, 26), shade(p.tint, -44), 4);
+      const ty = y - h / 2 - p.height;
+      // papers, a ledger, and a bell — a desk someone works at
+      ctx.fillStyle = '#efe9d8';
+      rr(ctx, x - w * 0.3, ty + h * 0.24, 26, 17, 2);
+      ctx.fill();
+      ctx.fillStyle = '#e2dcc8';
+      rr(ctx, x - w * 0.3 + 7, ty + h * 0.24 - 4, 26, 17, 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(60,50,40,0.5)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(x - w * 0.3 + 4, ty + h * 0.24 + 2 + i * 4);
+        ctx.lineTo(x - w * 0.3 + 22, ty + h * 0.24 + 2 + i * 4);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#6e3a2e';
+      rr(ctx, x + w * 0.06, ty + h * 0.26, 36, 22, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#d9b45c';
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = 1.4;
+      rr(ctx, x + w * 0.06 + 3, ty + h * 0.26 + 3, 30, 16, 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#d9b45c';
+      ctx.beginPath();
+      ctx.arc(x + w * 0.32, ty + h * 0.4, 5, Math.PI, 0);
+      ctx.fill();
+      break;
+    }
+    case 'sofa': {
+      const horiz = w >= h;
+      box(ctx, x, y, w, h, p.height, shade(p.tint, 30), shade(p.tint, -26), 9);
+      const ty = y - h / 2 - p.height;
+      // backrest along the far edge, arms at the ends, cushions between
+      ctx.fillStyle = shade(p.tint, -4);
+      if (horiz) {
+        rr(ctx, x - w / 2 + 2, ty + 1, w - 4, 13, 6);
+        ctx.fill();
+        ctx.fillStyle = shade(p.tint, 12);
+        rr(ctx, x - w / 2 + 1, ty + 4, 13, h - 6, 6);
+        ctx.fill();
+        rr(ctx, x + w / 2 - 14, ty + 4, 13, h - 6, 6);
+        ctx.fill();
+        ctx.strokeStyle = shade(p.tint, -46);
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 2;
+        for (let i = 1; i < 3; i++) {
+          const px = x - w / 2 + 14 + ((w - 28) * i) / 3;
+          ctx.beginPath();
+          ctx.moveTo(px, ty + 16);
+          ctx.lineTo(px, ty + h - 5);
+          ctx.stroke();
+        }
+      } else {
+        rr(ctx, x - w / 2 + 1, ty + 2, 13, h - 4, 6);
+        ctx.fill();
+        ctx.fillStyle = shade(p.tint, 12);
+        rr(ctx, x - w / 2 + 4, ty + 1, w - 8, 13, 6);
+        ctx.fill();
+        rr(ctx, x - w / 2 + 4, ty + h - 14, w - 8, 13, 6);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+    case 'stool': {
+      const H = p.height;
+      const ty = y - h / 2 - H;
+      // base on the floor, a stem, and a padded seat
+      ctx.fillStyle = shade(p.tint, -48);
+      ctx.beginPath();
+      ctx.ellipse(x, y + 2, w * 0.4, h * 0.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = shade(p.tint, -30);
+      ctx.fillRect(x - 3, ty + h * 0.4, 6, H + h * 0.3);
+      ctx.fillStyle = shade(p.tint, 26);
+      ctx.beginPath();
+      ctx.ellipse(x, ty + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = shade(p.tint, -42);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(x, ty + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.beginPath();
+      ctx.ellipse(x - w * 0.14, ty + h * 0.36, w * 0.2, h * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
       break;
     }
   }
