@@ -1,0 +1,274 @@
+/** Keyboard / mouse / gamepad → abstract actions. Touch gets a virtual stick. */
+
+export type Btn = 'fire' | 'melee' | 'dash' | 'reload' | 'swap' | 'focus' | 'pause' | 'mute';
+
+const KEYMAP: Record<Btn, string[]> = {
+  fire: ['Mouse0'],
+  melee: ['Mouse2', 'KeyF'],
+  dash: ['ShiftLeft', 'ShiftRight', 'Space'],
+  reload: ['KeyR'],
+  swap: ['KeyQ'],
+  focus: ['KeyE'],
+  pause: ['Escape', 'KeyP'],
+  mute: ['KeyM'],
+};
+
+const MOVE_KEYS = new Set([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+]);
+
+export class Input {
+  private held = new Set<string>();
+  private downEdge = new Set<string>();
+  private upEdge = new Set<string>();
+
+  /** Pointer position in CSS pixels relative to the canvas. */
+  px = 0;
+  py = 0;
+  /** Set true once the pointer moves, so we know whether to use mouse aim. */
+  hasPointer = false;
+  usingTouch = false;
+
+  /** Virtual stick output (-1..1) from touch. */
+  stickX = 0;
+  stickY = 0;
+  /** Virtual aim/fire from the right half of the screen. */
+  touchAimX = 0;
+  touchAimY = 0;
+  touchFiring = false;
+
+  private stickId: number | null = null;
+  private stickOrigin = { x: 0, y: 0 };
+  private aimId: number | null = null;
+
+  private el: HTMLElement;
+  private detach: (() => void)[] = [];
+
+  constructor(el: HTMLElement) {
+    this.el = el;
+    const on = (
+      target: HTMLElement | Window,
+      type: string,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      fn: (e: any) => void,
+      opts?: AddEventListenerOptions,
+    ) => {
+      target.addEventListener(type, fn as EventListener, opts);
+      this.detach.push(() => target.removeEventListener(type, fn as EventListener));
+    };
+
+    on(window, 'keydown', (e) => {
+      const ev = e as KeyboardEvent;
+      if (ev.code === 'Tab' || MOVE_KEYS.has(ev.code) || ev.code === 'Space') ev.preventDefault();
+      if (!this.held.has(ev.code)) this.downEdge.add(ev.code);
+      this.held.add(ev.code);
+    });
+    on(window, 'keyup', (e) => {
+      const ev = e as KeyboardEvent;
+      this.held.delete(ev.code);
+      this.upEdge.add(ev.code);
+    });
+    on(window, 'blur', () => {
+      this.held.clear();
+    });
+
+    on(el, 'pointerdown', (e) => {
+      const ev = e as PointerEvent;
+      this.setPos(ev);
+      if (ev.pointerType === 'touch') {
+        this.usingTouch = true;
+        const half = this.el.clientWidth / 2;
+        if (ev.clientX - this.el.getBoundingClientRect().left < half && this.stickId === null) {
+          this.stickId = ev.pointerId;
+          this.stickOrigin = { x: this.px, y: this.py };
+        } else if (this.aimId === null) {
+          this.aimId = ev.pointerId;
+          this.touchFiring = true;
+        }
+        return;
+      }
+      this.hasPointer = true;
+      if (ev.button === 0) this.press('Mouse0');
+      if (ev.button === 2) this.press('Mouse2');
+    });
+    on(el, 'pointermove', (e) => {
+      const ev = e as PointerEvent;
+      this.setPos(ev);
+      if (ev.pointerType !== 'touch') this.hasPointer = true;
+      if (ev.pointerId === this.stickId) {
+        const dx = this.px - this.stickOrigin.x;
+        const dy = this.py - this.stickOrigin.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const m = Math.min(1, d / 56);
+        this.stickX = (dx / d) * m;
+        this.stickY = (dy / d) * m;
+      }
+    });
+    const release = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        if (e.pointerId === this.stickId) {
+          this.stickId = null;
+          this.stickX = 0;
+          this.stickY = 0;
+        }
+        if (e.pointerId === this.aimId) {
+          this.aimId = null;
+          this.touchFiring = false;
+        }
+        return;
+      }
+      if (e.button === 0) this.release('Mouse0');
+      if (e.button === 2) this.release('Mouse2');
+    };
+    on(window, 'pointerup', release);
+    on(window, 'pointercancel', release);
+    on(el, 'contextmenu', (e) => (e as MouseEvent).preventDefault());
+  }
+
+  private setPos(ev: PointerEvent) {
+    const r = this.el.getBoundingClientRect();
+    this.px = ev.clientX - r.left;
+    this.py = ev.clientY - r.top;
+  }
+
+  private press(code: string) {
+    if (!this.held.has(code)) this.downEdge.add(code);
+    this.held.add(code);
+  }
+  private release(code: string) {
+    this.held.delete(code);
+    this.upEdge.add(code);
+  }
+
+  dispose() {
+    for (const fn of this.detach) fn();
+    this.detach.length = 0;
+  }
+
+  // ---- queries -------------------------------------------------------------
+
+  isDown(code: string): boolean {
+    return this.held.has(code);
+  }
+  wasPressed(code: string): boolean {
+    return this.downEdge.has(code);
+  }
+
+  /** Movement axis, normalized. WASD/arrows, or the touch stick, or left stick. */
+  moveAxis(): { x: number; y: number } {
+    let x = 0;
+    let y = 0;
+    if (this.isDown('KeyA') || this.isDown('ArrowLeft')) x -= 1;
+    if (this.isDown('KeyD') || this.isDown('ArrowRight')) x += 1;
+    if (this.isDown('KeyW') || this.isDown('ArrowUp')) y -= 1;
+    if (this.isDown('KeyS') || this.isDown('ArrowDown')) y += 1;
+
+    if (this.usingTouch && (this.stickX || this.stickY)) {
+      x = this.stickX;
+      y = this.stickY;
+    }
+
+    const pad = this.pad();
+    if (pad) {
+      const dz = 0.22;
+      if (Math.abs(pad.lx) > dz) x += pad.lx;
+      if (Math.abs(pad.ly) > dz) y += pad.ly;
+    }
+
+    const m = Math.hypot(x, y);
+    if (m > 1) {
+      x /= m;
+      y /= m;
+    }
+    return { x, y };
+  }
+
+  /** Aim direction in *screen* space (from the player, computed by the game). */
+  aimDirection(fallbackX = 1, fallbackY = 0): { x: number; y: number } {
+    if (this.usingTouch && this.touchAimX !== 0) {
+      const m = Math.hypot(this.touchAimX, this.touchAimY) || 1;
+      return { x: this.touchAimX / m, y: this.touchAimY / m };
+    }
+    void fallbackX;
+    void fallbackY;
+    return { x: this.aimX, y: this.aimY };
+  }
+
+  aimX = 1;
+  aimY = 0;
+
+  btn(b: Btn): boolean {
+    const codes = KEYMAP[b];
+    for (const c of codes) if (this.held.has(c)) return true;
+    if (b === 'fire' && this.touchFiring) return true;
+    const pad = this.pad();
+    if (!pad) return false;
+    switch (b) {
+      case 'fire': return pad.rt > 0.4;
+      case 'melee': return pad.lt > 0.4;
+      case 'dash': return !!pad.a;
+      case 'reload': return !!pad.x;
+      case 'swap': return !!pad.y;
+      case 'focus': return !!pad.b;
+      default: return false;
+    }
+  }
+
+  btnPressed(b: Btn): boolean {
+    const codes = KEYMAP[b];
+    for (const c of codes) if (this.downEdge.has(c)) return true;
+    const pad = this.pad();
+    if (!pad) return false;
+    switch (b) {
+      case 'dash': return pad.aPressed;
+      case 'reload': return pad.xPressed;
+      case 'swap': return pad.yPressed;
+      default: return false;
+    }
+  }
+
+  /** Any key press / click — used to leave menus. */
+  anyPressed(): boolean {
+    return this.downEdge.size > 0;
+  }
+
+  private padState: {
+    lx: number; ly: number; rt: number; lt: number;
+    a: boolean; b: boolean; x: boolean; y: boolean;
+    aPressed: boolean; xPressed: boolean; yPressed: boolean;
+  } | null = null;
+  private padPrev = { a: false, x: false, y: false };
+
+  private pad() {
+    const nav = navigator as Navigator & { getGamepads?: () => (Gamepad | null)[] };
+    if (!nav.getGamepads) return null;
+    const pads = nav.getGamepads();
+    const p = pads && pads.find((g) => g && g.connected);
+    if (!p) {
+      this.padState = null;
+      return null;
+    }
+    const a = !!p.buttons[0]?.pressed;
+    const x = !!p.buttons[2]?.pressed;
+    const y = !!p.buttons[3]?.pressed;
+    this.padState = {
+      lx: p.axes[0] ?? 0,
+      ly: p.axes[1] ?? 0,
+      rt: p.buttons[7]?.value ?? 0,
+      lt: p.buttons[6]?.value ?? 0,
+      a, b: !!p.buttons[1]?.pressed, x, y,
+      aPressed: a && !this.padPrev.a,
+      xPressed: x && !this.padPrev.x,
+      yPressed: y && !this.padPrev.y,
+    };
+    this.padPrev = { a, x, y };
+    return this.padState;
+  }
+
+  /** Call at the end of each frame. */
+  endFrame() {
+    this.downEdge.clear();
+    this.upEdge.clear();
+  }
+}

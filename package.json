@@ -1,0 +1,23 @@
+{
+  "name": "baba-yaga",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A top-down gun-fu arena game inspired by John Wick: Chapter 4.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "start": "node tools/serve.mjs",
+    "serve": "node tools/serve.mjs",
+    "test": "vitest run",
+    "shot": "node tools/shot.mjs",
+    "bot": "node tools/shot.mjs \"?auto=1\" bot.png 900 600 1200"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.5"
+  }
+}

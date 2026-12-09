@@ -1,0 +1,2177 @@
+import type {
+  Bullet, Enemy, EnemyKind, Pickup, PlayerState, Prop, Room, Suit, Upgrade,
+} from './types.js';
+import { TAU, angleTo, approachAngle, clamp, damp, dampAngle, dist2, formatSeed, hashString } from '../core/math.js';
+import { Camera } from '../core/camera.js';
+import { Input } from '../core/input.js';
+import { Audio } from '../core/audio.js';
+import { DecalLayer } from '../render/decals.js';
+import { Lighting, glow } from '../render/lighting.js';
+import { drawProp, propShadow, roundRect } from '../render/props.js';
+import { drawCorgi, drawHumanoid, drawShadow } from '../render/characters.js';
+import { ENEMIES, JOHN } from '../data/palette.js';
+import { STARTER_WEAPON, WEAPONS, WEAPON_POOL, makeWeapon } from './weapons.js';
+import { generateRoom } from './roomgen.js';
+import { FX } from './fx.js';
+import { clampToRoom, rayHitProp, resolveCircleProps } from './physics.js';
+
+export type GameState = 'title' | 'playing' | 'paused' | 'upgrade' | 'gameover';
+
+interface Glow {
+  x: number;
+  y: number;
+  r: number;
+  color: string;
+  a: number;
+}
+
+interface Mods {
+  dmg: number;
+  reload: number;
+  mag: number;
+  speed: number;
+  dashCd: number;
+  comboWindow: number;
+  focusMax: number;
+  iframes: number;
+}
+
+const DIFFS = [
+  { id: 'professional', name: 'PROFESSIONAL', hp: 0.82, dmg: 0.72, budget: 0.85 },
+  { id: 'baba-yaga', name: 'BABA YAGA', hp: 1, dmg: 1, budget: 1 },
+  { id: 'excommunicado', name: 'EXCOMMUNICADO', hp: 1.28, dmg: 1.3, budget: 1.25 },
+];
+
+const UPGRADES: Upgrade[] = [
+  { id: 'suit', name: 'BETTER SUIT', desc: '+25 max suit. Mends the tears.', rarity: 'common' },
+  { id: 'hands', name: 'QUICK HANDS', desc: 'Reloads 22% faster.', rarity: 'common' },
+  { id: 'hollow', name: 'HOLLOW POINTS', desc: '+18% damage.', rarity: 'common' },
+  { id: 'mag', name: 'EXTENDED MAGS', desc: '+35% magazine size.', rarity: 'common' },
+  { id: 'swift', name: 'FOOTWORK', desc: '+10% move speed.', rarity: 'common' },
+  { id: 'dash', name: 'KNEE SLIDE', desc: 'Dash cooldown −35%.', rarity: 'common' },
+  { id: 'pockets', name: 'DEEP POCKETS', desc: 'Refill every reserve now.', rarity: 'common' },
+  { id: 'iron', name: 'TAKING A HIT', desc: 'Longer invulnerability after being hit.', rarity: 'common' },
+  { id: 'kata', name: 'GUN KATA', desc: 'Combo window +50%, multiplier cap +2.', rarity: 'rare' },
+  { id: 'focus', name: 'BABA YAGA', desc: 'Focus capacity +60%.', rarity: 'rare' },
+  { id: 'daisy', name: 'DAISY', desc: 'A corgi. She barks. They turn around.', rarity: 'rare' },
+  { id: 'marker', name: 'THE MARKER', desc: 'Another death, unearned.', rarity: 'rare' },
+  { id: 'gun', name: 'NEW GUN', desc: 'A better gun from Berrida’s case.', rarity: 'legend' },
+  { id: 'gold', name: 'GOLD COIN', desc: '+500 score, straight up.', rarity: 'common' },
+];
+
+function segCircle(
+  x0: number, y0: number, x1: number, y1: number, cx: number, cy: number, r: number,
+): boolean {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len2 = dx * dx + dy * dy || 1;
+  let t = ((cx - x0) * dx + (cy - y0) * dy) / len2;
+  t = clamp(t, 0, 1);
+  const px = x0 + dx * t;
+  const py = y0 + dy * t;
+  return dist2(px, py, cx, cy) <= r * r;
+}
+
+export class Game {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  dpr = 1;
+  vw = 0;
+  vh = 0;
+
+  input = new Input(document.body);
+  camera = new Camera();
+  audio = new Audio();
+  fx = new FX();
+  lighting = new Lighting();
+  decals: DecalLayer | null = null;
+
+  state: GameState = 'title';
+
+  // --- run ------------------------------------------------------------------
+  seed = 1;
+  seedText = '';
+  diffIndex = 1;
+  roomIndex = 0;
+  room: Room;
+  player: PlayerState;
+  enemies: Enemy[] = [];
+  bullets: Bullet[] = [];
+  pickups: Pickup[] = [];
+  mods: Mods = { dmg: 1, reload: 1, mag: 1, speed: 1, dashCd: 1, comboWindow: 1, focusMax: 1, iframes: 1 };
+  takenUpgrades: string[] = [];
+  hasDaisy = false;
+  daisy = { x: 0, y: 0, face: 0, barkCd: 6, t: 0 };
+
+  score = 0;
+  coins = 0;
+  kills = 0;
+  combo = 0;
+  comboT = 0;
+  bestCombo = 0;
+  markers = 1;
+  roomsCleared = 0;
+  runTime = 0;
+  best = 0;
+
+  // --- timing ---------------------------------------------------------------
+  hitStop = 0;
+  timeScale = 1;
+  slowT = 0;
+  slowScale = 1;
+  private lastT = 0;
+  private rafId = 0;
+  running = false;
+
+  // --- ui -------------------------------------------------------------------
+  banner: { title: string; sub: string; t: number; max: number } | null = null;
+  grade: { letter: string; t: number } | null = null;
+  choices: Upgrade[] = [];
+  hoverChoice = -1;
+  gameOverT = 0;
+  titleT = 0;
+  muted = false;
+  glows: Glow[] = [];
+
+  private nextId = 1;
+  private firePrev = false;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
+    this.player = this.makePlayer();
+    this.room = generateRoom(0, 12345);
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+
+    const params = new URLSearchParams(location.search);
+    const seedParam = params.get('seed');
+    this.seed = seedParam ? hashString(seedParam) : (Math.floor(Math.random() * 1e9) >>> 0);
+    this.seedText = seedParam ?? formatSeed(this.seed);
+    this.best = Number(localStorage.getItem('baba-yaga-best') ?? 0) || 0;
+
+    this.newRun(this.seed, true);
+    this.state = 'title';
+    if (params.get('auto')) {
+      this.state = 'playing';
+      this.audio.started = true;
+      this.audio.startMusic();
+      this.banner = { title: 'ROOM 1', sub: this.room.name, t: 2.2, max: 2.2 };
+    }
+
+    canvas.addEventListener('pointerdown', () => {
+      this.audio.resume();
+      if (!this.audio.muted) this.audio.started = true;
+    });
+    window.addEventListener('keydown', () => this.audio.resume(), { once: true });
+
+    this.fx.onShellSettle = (x, y, a) => this.decals?.shell(x, y, a);
+  }
+
+  // --------------------------------------------------------------------------
+  // setup
+  // --------------------------------------------------------------------------
+
+  private makePlayer(): PlayerState {
+    return {
+      x: 0, y: 0, vx: 0, vy: 0, r: 17,
+      aim: 0, face: 0,
+      hp: 100, maxHp: 100, speed: 245,
+      weapons: [makeWeapon(STARTER_WEAPON)],
+      slot: 0,
+      fireCd: 0, reloadT: 0, reloadTotal: 0,
+      dashT: 0, dashCd: 0, dashDirX: 1, dashDirY: 0,
+      iFrames: 0, hitFlash: 0,
+      meleeT: 0, meleeCd: 0, meleeAngle: 0,
+      recoil: 0, firing: 0,
+      kills: 0, alive: true,
+      focus: 3, focusActive: false,
+      invulnTell: 0, walkPhase: 0, muzzle: 0,
+      meleeHit: false,
+    };
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.vw = Math.max(320, rect.width || window.innerWidth);
+    this.vh = Math.max(240, rect.height || window.innerHeight);
+    this.canvas.width = Math.floor(this.vw * this.dpr);
+    this.canvas.height = Math.floor(this.vh * this.dpr);
+    this.camera.resize(this.vw, this.vh);
+    if (!this.input.hasPointer) {
+      this.input.px = this.vw / 2 + 140;
+      this.input.py = this.vh / 2;
+    }
+  }
+
+  newRun(seed: number, quiet = false) {
+    this.seed = seed >>> 0;
+    this.seedText = formatSeed(this.seed);
+    this.roomIndex = 0;
+    this.score = 0;
+    this.coins = 0;
+    this.kills = 0;
+    this.combo = 0;
+    this.comboT = 0;
+    this.bestCombo = 0;
+    this.roomsCleared = 0;
+    this.runTime = 0;
+    this.markers = 1;
+    this.hasDaisy = false;
+    this.takenUpgrades = [];
+    this.mods = { dmg: 1, reload: 1, mag: 1, speed: 1, dashCd: 1, comboWindow: 1, focusMax: 1, iframes: 1 };
+    this.player = this.makePlayer();
+    this.bullets.length = 0;
+    this.pickups.length = 0;
+    this.enemies.length = 0;
+    this.fx.clear();
+    this.grade = null;
+    this.banner = null;
+    this.gameOverT = 0;
+    this.newRoom(quiet);
+    if (!quiet) this.state = 'playing';
+  }
+
+  newRoom(quiet = false) {
+    const d = DIFFS[this.diffIndex];
+    this.room = generateRoom(this.roomIndex, this.seed, d.budget);
+    const r = this.room;
+    this.decals = new DecalLayer(r.w, r.h, (this.seed + this.roomIndex * 31) >>> 0);
+    this.lighting.resize(r.w, r.h);
+    this.camera.setRoom(r.w, r.h);
+    this.player.x = r.w / 2;
+    this.player.y = r.h / 2;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.alive = true;
+    this.player.iFrames = 1.2;
+    this.player.reloadT = 0;
+    this.daisy.x = this.player.x - 40;
+    this.daisy.y = this.player.y + 30;
+    this.enemies.length = 0;
+    this.bullets.length = 0;
+    this.pickups.length = 0;
+    this.fx.clear();
+    this.combo = 0;
+    this.comboT = 0;
+    if (!quiet) {
+      this.banner = {
+        title: r.isBoss ? `FLOOR ${r.floor}` : `ROOM ${this.roomIndex + 1}`,
+        sub: r.name,
+        t: 2.4,
+        max: 2.4,
+      };
+    }
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.lastT = performance.now();
+    const tick = (t: number) => {
+      this.rafId = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (t - this.lastT) / 1000);
+      this.lastT = t;
+      this.frame(dt);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.rafId);
+    this.running = false;
+  }
+
+  // --------------------------------------------------------------------------
+  // main loop
+  // --------------------------------------------------------------------------
+
+  private frame(rawDt: number) {
+    const dt = rawDt;
+
+    // Global keys that work in every state.
+    if (this.input.wasPressed('KeyM')) {
+      this.muted = !this.muted;
+      this.audio.setMuted(this.muted);
+    }
+
+    switch (this.state) {
+      case 'title': this.updateTitle(dt); break;
+      case 'playing': this.updatePlaying(dt); break;
+      case 'paused': this.updatePaused(dt); break;
+      case 'upgrade': this.updateUpgrade(dt); break;
+      case 'gameover': this.updateGameOver(dt); break;
+    }
+
+    this.draw();
+    this.input.endFrame();
+  }
+
+  private updateTitle(dt: number) {
+    this.titleT += dt;
+    this.camera.update(dt, { x: this.player.x, y: this.player.y });
+    this.camera.setZoomBias(Math.sin(this.titleT * 0.3) * 0.02);
+    this.fx.update(dt);
+    this.daisy.t += dt;
+    if (this.input.wasPressed('Digit1')) this.diffIndex = 0;
+    if (this.input.wasPressed('Digit2')) this.diffIndex = 1;
+    if (this.input.wasPressed('Digit3')) this.diffIndex = 2;
+    const digitsOnly =
+      this.input.wasPressed('Digit1') || this.input.wasPressed('Digit2') || this.input.wasPressed('Digit3');
+    if (!digitsOnly && (this.input.anyPressed() || this.input.btn('fire'))) {
+      this.state = 'playing';
+      this.audio.resume();
+      this.audio.startMusic();
+      this.audio.ui();
+      this.banner = { title: `ROOM 1`, sub: this.room.name, t: 2.2, max: 2.2 };
+    }
+  }
+
+  private updatePaused(dt: number) {
+    this.camera.update(dt, { x: this.player.x, y: this.player.y });
+    if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyP')) {
+      this.state = 'playing';
+      this.audio.ui();
+    }
+    if (this.input.wasPressed('KeyR')) {
+      this.newRun((Math.random() * 1e9) >>> 0);
+      this.state = 'playing';
+    }
+  }
+
+  private updateGameOver(dt: number) {
+    this.gameOverT += dt;
+    this.camera.update(dt, { x: this.player.x, y: this.player.y });
+    this.fx.update(dt);
+    if (this.gameOverT > 0.8 && (this.input.anyPressed() || this.input.btn('fire'))) {
+      this.audio.ui();
+      this.newRun((Math.random() * 1e9) >>> 0);
+      this.state = 'playing';
+      this.audio.startMusic();
+    }
+  }
+
+  private updateUpgrade(dt: number) {
+    this.camera.update(dt, { x: this.player.x, y: this.player.y });
+    // hover detection
+    const mx = this.input.px;
+    const my = this.input.py;
+    const cards = this.cardRects();
+    this.hoverChoice = -1;
+    cards.forEach((c, i) => {
+      if (mx >= c.x && mx <= c.x + c.w && my >= c.y && my <= c.y + c.h) this.hoverChoice = i;
+    });
+    if (this.input.wasPressed('Digit1')) this.takeChoice(0);
+    if (this.input.wasPressed('Digit2')) this.takeChoice(1);
+    if (this.input.wasPressed('Digit3')) this.takeChoice(2);
+    if (this.input.btnPressed('fire') && this.hoverChoice >= 0) this.takeChoice(this.hoverChoice);
+    void dt;
+  }
+
+  private takeChoice(i: number) {
+    const up = this.choices[i];
+    if (!up) return;
+    this.applyUpgrade(up);
+    this.audio.ui(true);
+    this.choices = [];
+    this.roomIndex++;
+    this.newRoom();
+    this.state = 'playing';
+  }
+
+  private cardRects() {
+    const w = 250;
+    const h = 210;
+    const gap = 26;
+    const total = this.choices.length * w + (this.choices.length - 1) * gap;
+    const x0 = this.vw / 2 - total / 2;
+    const y0 = this.vh / 2 - h / 2 + 30;
+    return this.choices.map((_, i) => ({ x: x0 + i * (w + gap), y: y0, w, h }));
+  }
+
+  private applyUpgrade(u: Upgrade) {
+    this.takenUpgrades.push(u.id);
+    const p = this.player;
+    switch (u.id) {
+      case 'suit':
+        p.maxHp += 25;
+        p.hp = Math.min(p.maxHp, p.hp + 25);
+        break;
+      case 'hands': this.mods.reload *= 0.78; break;
+      case 'hollow': this.mods.dmg *= 1.18; break;
+      case 'mag':
+        this.mods.mag *= 1.35;
+        for (const ws of p.weapons) ws.mag = Math.round(ws.def.mag * this.mods.mag);
+        break;
+      case 'swift': this.mods.speed *= 1.1; break;
+      case 'dash': this.mods.dashCd *= 0.65; break;
+      case 'pockets':
+        for (const ws of p.weapons) ws.reserve = ws.def.reserveMax;
+        break;
+      case 'iron': this.mods.iframes *= 1.45; break;
+      case 'kata':
+        this.mods.comboWindow *= 1.5;
+        break;
+      case 'focus': this.mods.focusMax *= 1.6; break;
+      case 'daisy': this.hasDaisy = true; break;
+      case 'marker': this.markers++; break;
+      case 'gun': {
+        const pool = WEAPON_POOL.filter((id) => !p.weapons.some((w) => w.def.id === id));
+        const id = pool.length ? pool[Math.floor(Math.random() * pool.length)] : 'rpg9';
+        const ws = makeWeapon(id);
+        ws.mag = Math.round(ws.def.mag * this.mods.mag);
+        if (p.weapons.length < 2) p.weapons.push(ws);
+        else {
+          p.weapons[p.slot] = ws;
+        }
+        break;
+      }
+      case 'gold': this.score += 500; break;
+    }
+    this.fx.text(this.player.x, this.player.y - 40, u.name, '#f2d98a', 20);
+  }
+
+  // --------------------------------------------------------------------------
+  // simulation
+  // --------------------------------------------------------------------------
+
+  private updatePlaying(dt: number) {
+    if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyP')) {
+      this.state = 'paused';
+      this.audio.ui(false);
+      return;
+    }
+    if (this.input.wasPressed('KeyQ') || this.input.btnPressed('swap')) this.swapWeapon();
+
+    // Hit stop: everything freezes for a few frames. This is most of the juice.
+    if (this.hitStop > 0) {
+      this.hitStop -= dt;
+      this.camera.update(dt, { x: this.player.x, y: this.player.y });
+      return;
+    }
+
+    // Time scale from focus + finisher slow motion.
+    let scale = 1;
+    if (this.slowT > 0) {
+      this.slowT -= dt;
+      scale = this.slowScale;
+    } else if (this.player.focusActive && this.player.focus > 0) {
+      scale = 0.55;
+    }
+    this.timeScale = damp(this.timeScale, scale, 18, dt);
+    this.camera.setZoomBias((this.timeScale - 1) * 0.16);
+    this.audio.slow = clamp((1 - this.timeScale) / 0.6, 0, 1);
+
+    const sdt = dt * this.timeScale;
+    this.runTime += sdt;
+    this.room.time += sdt;
+
+    this.updatePlayer(sdt);
+    this.updateProps(sdt);
+    this.updateSpawns(sdt);
+    for (const e of this.enemies) this.updateEnemy(e, sdt);
+    this.updateBullets(sdt);
+    this.updatePickups(sdt);
+    this.updateDaisy(sdt);
+    this.fx.update(sdt);
+
+    // Combo decay.
+    if (this.comboT > 0) {
+      this.comboT -= sdt;
+      if (this.comboT <= 0) this.combo = 0;
+    }
+
+    if (this.banner) {
+      this.banner.t -= dt;
+      if (this.banner.t <= 0) this.banner = null;
+    }
+    if (this.grade) {
+      this.grade.t -= dt;
+      if (this.grade.t <= 0) this.grade = null;
+    }
+
+    this.checkRoomClear(dt);
+
+    this.camera.update(dt, { x: this.player.x, y: this.player.y });
+  }
+
+  private updateProps(dt: number) {
+    for (const p of this.room.props) {
+      if (p.flash > 0) p.flash = Math.max(0, p.flash - dt * 6);
+    }
+  }
+
+  private get mult(): number {
+    return clamp(1 + this.combo * 0.25, 1, 8 + (this.mods.comboWindow > 1 ? 2 : 0));
+  }
+
+  private swapWeapon() {
+    const p = this.player;
+    if (p.weapons.length < 2) return;
+    p.slot = (p.slot + 1) % p.weapons.length;
+    p.reloadT = 0;
+    p.fireCd = Math.max(p.fireCd, 0.18);
+    this.audio.reload(true);
+  }
+
+  private updatePlayer(dt: number) {
+    const p = this.player;
+    const r = this.room;
+
+    // Aim: mouse in world space (or touch aim).
+    const world = this.camera.screenToWorld(this.input.px, this.input.py);
+    if (this.input.usingTouch && this.input.touchAimX !== 0) {
+      p.aim = Math.atan2(this.input.touchAimY, this.input.touchAimX);
+      this.input.aimX = Math.cos(p.aim);
+      this.input.aimY = Math.sin(p.aim);
+    } else {
+      p.aim = angleTo(p.x, p.y, world.x, world.y);
+      this.input.aimX = Math.cos(p.aim);
+      this.input.aimY = Math.sin(p.aim);
+    }
+
+    const move = this.input.moveAxis();
+    const moving = Math.hypot(move.x, move.y) > 0.05;
+
+    // Focus / bullet time.
+    const wantFocus = this.input.btn('focus');
+    p.focusActive = wantFocus && p.focus > 0.02;
+    if (p.focusActive) p.focus = Math.max(0, p.focus - dt * 0.55);
+    else p.focus = Math.min(3 * this.mods.focusMax, p.focus + dt * 0.06);
+
+    // Dash.
+    if (p.dashCd > 0) p.dashCd -= dt;
+    if (p.dashT > 0) {
+      p.dashT -= dt;
+      p.vx = p.dashDirX * 760;
+      p.vy = p.dashDirY * 760;
+      if (Math.random() < 0.6) {
+        this.fx.smoke(p.x, p.y + 6, 1, 'rgba(200,200,210,1)', -6);
+      }
+      if (Math.random() < 0.25) this.decals?.scuff(p.x, p.y, Math.atan2(p.vy, p.vx));
+    } else if (this.input.btnPressed('dash') && p.dashCd <= 0) {
+      const dx = moving ? move.x : Math.cos(p.aim);
+      const dy = moving ? move.y : Math.sin(p.aim);
+      const m = Math.hypot(dx, dy) || 1;
+      p.dashDirX = dx / m;
+      p.dashDirY = dy / m;
+      p.dashT = 0.17;
+      p.dashCd = 1.15 * this.mods.dashCd;
+      p.iFrames = Math.max(p.iFrames, 0.3);
+      this.audio.dash();
+      this.camera.addShake(2);
+      this.fx.ring(p.x, p.y, 26, 'rgba(240,230,200,0.8)', 0.25);
+    }
+
+    // Movement.
+    const speed = p.speed * this.mods.speed * (p.reloadT > 0 ? 0.94 : 1);
+    if (p.dashT <= 0) {
+      const tx = move.x * speed;
+      const ty = move.y * speed;
+      p.vx = damp(p.vx, tx, 22, dt);
+      p.vy = damp(p.vy, ty, 22, dt);
+    }
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+
+    const out = { x: p.x, y: p.y };
+    resolveCircleProps(out.x, out.y, p.r, r.props, out);
+    const clamped = clampToRoom(out.x, out.y, p.r, r.w, r.h, 30);
+    p.x = clamped.x;
+    p.y = clamped.y;
+
+    if (moving && p.dashT <= 0) {
+      p.walkPhase += dt * 14;
+      p.face = dampAngle(p.face, Math.atan2(move.y, move.x), 14, dt);
+    } else {
+      p.face = dampAngle(p.face, p.aim, 16, dt);
+    }
+
+    // Timers.
+    if (p.fireCd > 0) p.fireCd -= dt;
+    if (p.meleeCd > 0) p.meleeCd -= dt;
+    if (p.iFrames > 0) p.iFrames -= dt;
+    if (p.hitFlash > 0) p.hitFlash -= dt * 4;
+    if (p.recoil > 0) p.recoil = damp(p.recoil, 0, 12, dt);
+    if (p.muzzle > 0) p.muzzle -= dt;
+    p.firing = damp(p.firing, 0, 14, dt);
+
+    // Reload.
+    const ws = p.weapons[p.slot];
+    if (p.reloadT > 0) {
+      p.reloadT -= dt;
+      if (p.reloadT <= 0) {
+        const want = Math.min(ws.def.mag * this.mods.mag - ws.mag, ws.reserve);
+        ws.mag += Math.max(0, want);
+        ws.reserve -= Math.max(0, want);
+        this.audio.reload(false);
+      }
+    } else if ((this.input.btnPressed('reload') || ws.mag === 0) && ws.reserve > 0 && ws.mag < ws.def.mag * this.mods.mag) {
+      this.startReload();
+    }
+
+    // Melee.
+      if (p.meleeT > 0) {
+        p.meleeT -= dt;
+        if (!p.meleeHit && p.meleeT < 0.22) {
+          p.meleeHit = true;
+          this.doMeleeHit();
+        }
+      } else if (this.input.btn('melee') && p.meleeCd <= 0) {
+      p.meleeT = 0.3;
+      p.meleeCd = 0.46;
+      p.meleeAngle = p.aim;
+      p.meleeHit = false;
+      this.audio.melee();
+    }
+
+    // Fire. Rate of fire paces every weapon, so holding the trigger is always
+    // allowed — clicking per shot just made the pistol feel like a chore.
+    const firingNow = this.input.btn('fire');
+    const edge = firingNow && !this.firePrev;
+    this.firePrev = firingNow;
+    const canFire = ws.def.auto ? firingNow : firingNow || edge;
+    if (canFire && p.fireCd <= 0 && p.reloadT <= 0 && p.meleeT <= 0) {
+      if (ws.mag > 0) this.fire();
+      else if (ws.reserve > 0) this.startReload();
+      else {
+        this.audio.dry();
+        p.fireCd = 0.3;
+      }
+    }
+  }
+
+  private startReload() {
+    const p = this.player;
+    const ws = p.weapons[p.slot];
+    const cap = ws.def.mag * this.mods.mag;
+    if (ws.mag >= cap || ws.reserve <= 0) return;
+    p.reloadT = ws.def.reloadTime * this.mods.reload;
+    p.reloadTotal = p.reloadT;
+    this.audio.reload(true);
+  }
+
+  private fire() {
+    const p = this.player;
+    const ws = p.weapons[p.slot];
+    const def = ws.def;
+    ws.mag--;
+    p.fireCd = 60 / def.rpm;
+    p.firing = 1;
+    p.recoil = def.recoil;
+    p.muzzle = 0.08;
+
+    const spread = def.spread * (p.dashT > 0 ? 1.6 : 1);
+    const muzzleX = p.x + Math.cos(p.aim) * (p.r * 1.9);
+    const muzzleY = p.y + Math.sin(p.aim) * (p.r * 1.9);
+
+    for (let i = 0; i < def.pellets; i++) {
+      const a = p.aim + (Math.random() - 0.5) * spread * 2 + (def.pellets > 1 ? (i - (def.pellets - 1) / 2) * spread * 0.5 : 0);
+      const sp = def.speed * (0.94 + Math.random() * 0.12);
+      this.bullets.push({
+        x: muzzleX, y: muzzleY,
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        r: def.pellets > 1 ? 2.6 : 3.2,
+        dmg: def.dmg * this.mods.dmg,
+        life: def.life,
+        from: 'player',
+        pierce: def.pierce,
+        kind: def.sound,
+        hitIds: [],
+        trail: 0,
+      });
+    }
+
+    // Feel: flash, light, brass, shake, pushback.
+    this.fx.muzzle(muzzleX, muzzleY, 18 + def.recoil * 10, '#fff0c4');
+    this.glows.push({ x: muzzleX, y: muzzleY, r: 80 + def.recoil * 40, color: '#ffcf90', a: 0.4 });
+    this.fx.sparks(muzzleX, muzzleY, p.aim, 5, '#ffd98a', 0.5);
+    this.fx.casing(p.x - Math.cos(p.aim) * 6, p.y - Math.sin(p.aim) * 6, p.aim + 1.4);
+    this.camera.addShake(def.shake);
+    this.camera.addPunch(def.recoil * 0.02);
+    this.audio.shot(def.sound);
+    p.vx -= Math.cos(p.aim) * def.knock * 0.5;
+    p.vy -= Math.sin(p.aim) * def.knock * 0.5;
+  }
+
+  private doMeleeHit() {
+    const p = this.player;
+    const reach = p.r * 2.9;
+    const arc = 1.5;
+    let hitAny = false;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.x - p.x, e.y - p.y);
+      if (d > reach + e.r) continue;
+      const a = angleTo(p.x, p.y, e.x, e.y);
+      let diff = Math.abs(((a - p.meleeAngle + Math.PI) % TAU) - Math.PI);
+      if (diff > Math.PI) diff = TAU - diff;
+      if (diff > arc) continue;
+      hitAny = true;
+      const dmg = 62 * this.mods.dmg;
+      e.stun = Math.max(e.stun, 0.75);
+      e.knockX += Math.cos(a) * 420;
+      e.knockY += Math.sin(a) * 420;
+      this.damageEnemy(e, dmg, a, true);
+      this.fx.sparks(e.x, e.y, a, 8, '#fff2c8', 1.1);
+    }
+    // Whipping a prop breaks it.
+    for (const pr of this.room.props) {
+      if (pr.dead || !pr.destructible) continue;
+      if (Math.hypot(pr.x - p.x, pr.y - p.y) < reach + Math.max(pr.w, pr.h) / 2) {
+        this.hitProp(pr, 40 * this.mods.dmg, p.meleeAngle);
+      }
+    }
+    this.fx.ring(p.x + Math.cos(p.meleeAngle) * reach * 0.6, p.y + Math.sin(p.meleeAngle) * reach * 0.6, 26, 'rgba(255,240,200,0.9)', 0.22);
+    this.camera.addShake(hitAny ? 5 : 2);
+    if (hitAny) {
+      this.hitStop = Math.max(this.hitStop, 0.055);
+      this.audio.hit();
+      this.combo += 1;
+      this.comboT = 2.5 * this.mods.comboWindow;
+      this.bestCombo = Math.max(this.bestCombo, this.combo);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // enemies
+  // --------------------------------------------------------------------------
+
+  private spawnEnemy(kind: EnemyKind, x: number, y: number) {
+    const def = ENEMIES[kind];
+    const d = DIFFS[this.diffIndex];
+    const scale = 1 + this.roomIndex * 0.045;
+    const isBoss = kind === 'boss';
+    const suit: Suit = isBoss
+      ? { jacket: '#0f1015', shirt: '#f4f5f8', tie: '#c9a24a', hair: '#14131a', skin: '#d2a071', accent: '#e8b54a', hat: 'fedora' }
+      : this.room.biome.suits[(this.nextId + kind.length) % this.room.biome.suits.length];
+
+    const e: Enemy = {
+      id: this.nextId++,
+      kind,
+      x, y, vx: 0, vy: 0,
+      r: def.r * 1.15 * (isBoss ? 1.25 : 1),
+      hp: def.hp * (isBoss ? 1 + this.roomIndex * 0.22 : scale) * d.hp,
+      maxHp: def.hp * (isBoss ? 1 + this.roomIndex * 0.22 : scale) * d.hp,
+      aim: angleTo(x, y, this.player.x, this.player.y),
+      face: angleTo(x, y, this.player.x, this.player.y),
+      state: 'seek',
+      t: 0.35,
+      cd: 0.6 + Math.random() * 0.9,
+      stun: 0,
+      hitFlash: 0,
+      suit,
+      weapon: def.weapon,
+      speed: def.speed * (isBoss ? 1.1 : 0.94 + Math.random() * 0.16),
+      damage: def.damage * d.dmg,
+      scoreVal: def.scoreVal,
+      preferred: def.preferred,
+      strafe: Math.random() < 0.5 ? -1 : 1,
+      alive: true,
+      deathT: 0,
+      laser: 0,
+      knockX: 0,
+      knockY: 0,
+      contactCd: 0,
+      barkCd: 0,
+      isBoss,
+      bossPhase: 0,
+    };
+    this.enemies.push(e);
+    this.fx.ring(x, y, 30, 'rgba(255,120,120,0.8)', 0.4);
+    if (isBoss) {
+      this.audio.boss();
+      this.camera.addShake(12);
+      this.banner = { title: 'THE CLEANER', sub: 'he does not miss twice', t: 2.6, max: 2.6 };
+    }
+  }
+
+  private updateSpawns(dt: number) {
+    const r = this.room;
+    if (r.cleared) return;
+    const pending = r.pendingSpawns;
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const s = pending[i];
+      s.t -= dt;
+      if (s.t <= 0) {
+        this.spawnEnemy(s.kind, s.x, s.y);
+        pending.splice(i, 1);
+      }
+    }
+    // Nothing on the field and waves left → wind up the next one.
+    if (
+      pending.length === 0 && this.aliveEnemyCount() === 0 &&
+      r.waveIndex < r.waves.length - 1 && r.waveTimer <= 0
+    ) {
+      r.waveIndex++;
+      r.waveTimer = r.waves[r.waveIndex].delay;
+    }
+    if (r.waveIndex >= 0 && r.waveTimer > 0) {
+      r.waveTimer -= dt;
+      if (r.waveTimer <= 0) {
+        const w = r.waves[r.waveIndex];
+        for (const s of w.spawns) pending.push({ kind: s.kind, x: s.x, y: s.y, t: 0.55 });
+        r.wavesSpawned++;
+      }
+    }
+  }
+
+  private aliveEnemyCount(): number {
+    let n = 0;
+    for (const e of this.enemies) if (e.alive) n++;
+    return n;
+  }
+
+  private updateEnemy(e: Enemy, dt: number) {
+    const p = this.player;
+    const r = this.room;
+
+    if (!e.alive) {
+      e.deathT = Math.min(1, e.deathT + dt * 3);
+      return;
+    }
+
+    if (e.hitFlash > 0) e.hitFlash -= dt * 5;
+    if (e.contactCd > 0) e.contactCd -= dt;
+    if (e.barkCd > 0) e.barkCd -= dt;
+
+    // Knockback impulse.
+    if (Math.abs(e.knockX) > 1 || Math.abs(e.knockY) > 1) {
+      e.x += e.knockX * dt;
+      e.y += e.knockY * dt;
+      e.knockX = damp(e.knockX, 0, 9, dt);
+      e.knockY = damp(e.knockY, 0, 9, dt);
+    }
+
+    if (e.stun > 0) {
+      e.stun -= dt;
+      e.state = 'stun';
+      const out = { x: e.x, y: e.y };
+      resolveCircleProps(out.x, out.y, e.r, r.props, out);
+      const c = clampToRoom(out.x, out.y, e.r, r.w, r.h, 30);
+      e.x = c.x;
+      e.y = c.y;
+      return;
+    }
+
+    const dToP = Math.hypot(p.x - e.x, p.y - e.y);
+    const toP = angleTo(e.x, e.y, p.x, p.y);
+    e.aim = approachAngle(e.aim, toP, 5 * dt);
+    e.face = dampAngle(e.face, toP, 7, dt);
+
+    // Desired movement.
+    let mvx = 0;
+    let mvy = 0;
+    const def = ENEMIES[e.kind];
+
+    if (e.state === 'telegraph') {
+      e.t -= dt;
+      e.laser = clamp(1 - e.t / Math.max(0.001, def.tell), 0, 1);
+      if (e.t <= 0) {
+        this.enemyFire(e);
+        e.state = 'seek';
+        e.cd = def.fireCd * (0.75 + Math.random() * 0.6);
+        e.laser = 0;
+      }
+    } else if (e.state === 'seek') {
+      if (e.cd > 0) e.cd -= dt;
+
+      // Boss phase logic.
+      if (e.isBoss) {
+        const frac = e.hp / e.maxHp;
+        e.bossPhase = frac < 0.35 ? 2 : frac < 0.7 ? 1 : 0;
+      }
+
+      const want = e.preferred;
+      if (e.kind === 'rusher' || e.kind === 'brute') {
+        if (dToP > want) {
+          mvx = Math.cos(toP);
+          mvy = Math.sin(toP);
+        }
+      } else if (e.kind === 'shield') {
+        if (dToP > want) {
+          mvx = Math.cos(toP) * 0.9;
+          mvy = Math.sin(toP) * 0.9;
+        }
+      } else {
+        // Ranged: keep distance and strafe.
+        const radial = dToP > want * 1.25 ? 1 : dToP < want * 0.7 ? -1 : 0;
+        const tang = e.strafe;
+        if (Math.random() < dt * 0.4) e.strafe *= -1;
+        mvx = Math.cos(toP) * radial + Math.cos(toP + Math.PI / 2) * tang * 0.8;
+        mvy = Math.sin(toP) * radial + Math.sin(toP + Math.PI / 2) * tang * 0.8;
+      }
+
+      // Separation so they do not stack.
+      for (const o of this.enemies) {
+        if (o === e || !o.alive) continue;
+        const dd = Math.hypot(o.x - e.x, o.y - e.y);
+        const min = e.r + o.r + 6;
+        if (dd < min && dd > 0.01) {
+          mvx += ((e.x - o.x) / dd) * 0.9;
+          mvy += ((e.y - o.y) / dd) * 0.9;
+        }
+      }
+
+      const m = Math.hypot(mvx, mvy);
+      if (m > 0.01) {
+        mvx /= m;
+        mvy /= m;
+      }
+
+      // Start an attack when in range with line of sight.
+      if (e.weapon !== 'none' && e.cd <= 0 && dToP < want * 1.9 && dToP > want * 0.45 && this.hasLOS(e, p.x, p.y)) {
+        e.state = 'telegraph';
+        e.t = def.tell;
+        mvx = 0;
+        mvy = 0;
+      }
+    }
+
+    const sp = e.speed * (e.state === 'telegraph' ? 0.25 : 1);
+    e.vx = damp(e.vx, mvx * sp, 10, dt);
+    e.vy = damp(e.vy, mvy * sp, 10, dt);
+    e.x += e.vx * dt;
+    e.y += e.vy * dt;
+
+    const out = { x: e.x, y: e.y };
+    resolveCircleProps(out.x, out.y, e.r, r.props, out);
+    const c = clampToRoom(out.x, out.y, e.r, r.w, r.h, 30);
+    e.x = c.x;
+    e.y = c.y;
+
+    // Contact damage.
+    const touch = e.r + p.r + 2;
+    if (dToP < touch && e.contactCd <= 0 && p.iFrames <= 0 && p.dashT <= 0) {
+      e.contactCd = 0.85;
+      this.hurtPlayer(e.damage * (e.kind === 'brute' || e.isBoss ? 1.3 : 1), toP);
+      e.knockX -= Math.cos(toP) * 260;
+      e.knockY -= Math.sin(toP) * 260;
+    }
+  }
+
+  private hasLOS(e: Enemy, tx: number, ty: number): boolean {
+    const a = angleTo(e.x, e.y, tx, ty);
+    const d = Math.hypot(tx - e.x, ty - e.y);
+    return rayHitProp(e.x, e.y, Math.cos(a), Math.sin(a), d, this.room.props) === null;
+  }
+
+  private enemyFire(e: Enemy) {
+    const p = this.player;
+    const a0 = angleTo(e.x, e.y, p.x, p.y);
+    const mk = (a: number, speed: number, dmg: number, kind: Bullet['kind'], r = 3, life = 0.9) => {
+      this.bullets.push({
+        x: e.x + Math.cos(a) * e.r * 1.7,
+        y: e.y + Math.sin(a) * e.r * 1.7,
+        vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
+        r, dmg, life, from: 'enemy', pierce: 0, kind, hitIds: [], trail: 0,
+      });
+    };
+    switch (e.kind) {
+      case 'shotgunner':
+        for (let i = 0; i < 5; i++) mk(a0 + (i - 2) * 0.14, 780, e.damage * 0.6, 'enemy', 2.8, 0.42);
+        this.audio.shot('enemy');
+        break;
+      case 'sniper':
+        mk(a0, 1500, e.damage, 'enemy', 3.4, 1.2);
+        this.audio.shot('rifle');
+        break;
+      case 'shield':
+        for (let i = 0; i < 2; i++) mk(a0 + (i - 0.5) * 0.1, 820, e.damage * 0.7, 'enemy', 3, 0.7);
+        this.audio.shot('enemy');
+        break;
+      case 'boss': {
+        const phase = e.bossPhase ?? 0;
+        const n = phase === 2 ? 9 : phase === 1 ? 7 : 5;
+        for (let i = 0; i < n; i++) mk(a0 + (i - (n - 1) / 2) * 0.13, 900, e.damage * 0.7, 'boss', 3.4, 0.9);
+        this.audio.shot('shotgun');
+        this.camera.addShake(4);
+        if (phase >= 1 && Math.random() < 0.5) {
+          // Fan of extra shells on a delay-free second burst.
+          for (let i = 0; i < 3; i++) mk(a0 + (i - 1) * 0.3, 700, e.damage * 0.5, 'boss', 3, 0.8);
+        }
+        break;
+      }
+      default:
+        mk(a0 + (Math.random() - 0.5) * 0.08, 900, e.damage, 'enemy', 3, 0.85);
+        this.audio.shot('enemy');
+    }
+    this.fx.muzzle(e.x + Math.cos(a0) * e.r * 1.9, e.y + Math.sin(a0) * e.r * 1.9, 18, '#ffd9a0');
+    this.glows.push({ x: e.x, y: e.y, r: 90, color: '#ffcf90', a: 0.35 });
+  }
+
+  private damageEnemy(e: Enemy, dmg: number, dir: number, melee = false) {
+    if (!e.alive) return;
+    let d = dmg;
+    if (e.kind === 'shield') {
+      // Frontal plate: only hurt him from the side or behind.
+      const facing = angleTo(e.x, e.y, this.player.x, this.player.y);
+      let diff = Math.abs(((dir - facing + Math.PI) % TAU) - Math.PI);
+      if (diff > Math.PI) diff = TAU - diff;
+      if (diff < 1.15) {
+        d *= 0.22;
+        this.fx.sparks(e.x + Math.cos(dir + Math.PI) * e.r, e.y + Math.sin(dir + Math.PI) * e.r, dir + Math.PI, 6, '#cfe4ff', 1.2);
+        this.audio.hit();
+      }
+    }
+    e.hp -= d;
+    e.hitFlash = 1;
+    if (!melee) {
+      const kb = e.kind === 'brute' || e.isBoss ? 40 : 130;
+      e.knockX += Math.cos(dir) * kb;
+      e.knockY += Math.sin(dir) * kb;
+    }
+    this.fx.blood(e.x, e.y, dir, melee ? 10 : 6);
+    if (e.hp <= 0) this.killEnemy(e, dir);
+    else this.audio.hit();
+  }
+
+  private killEnemy(e: Enemy, dir: number) {
+    e.alive = false;
+    e.deathT = 0;
+    this.kills++;
+    this.player.kills++;
+    this.room.kills++;
+
+    // Gun kata.
+    this.combo++;
+    this.comboT = 2.5 * this.mods.comboWindow;
+    this.bestCombo = Math.max(this.bestCombo, this.combo);
+    const gained = Math.round(e.scoreVal * this.mult);
+    this.score += gained;
+    this.fx.text(e.x, e.y - 26, `+${gained}`, this.combo >= 4 ? '#ffd36a' : '#f0e6d2', this.combo >= 4 ? 22 : 16);
+    if (this.combo >= 3) {
+      this.fx.text(e.x, e.y - 48, `×${this.combo}`, '#ff7a5a', 20);
+    }
+
+    // The floor remembers.
+    this.decals?.blood(e.x, e.y, e.isBoss ? 3.4 : 1.1 + Math.random() * 0.7, dir);
+    this.decals?.smear(e.x, e.y, dir, 30 + Math.random() * 40);
+    this.decals?.blood(e.x + Math.cos(dir) * 26, e.y + Math.sin(dir) * 26, 0.6, dir);
+    this.fx.blood(e.x, e.y, dir, e.isBoss ? 34 : 16, e.isBoss ? 1.6 : 1);
+    this.fx.ring(e.x, e.y, e.r * 2.2, 'rgba(255,90,90,0.7)', 0.3);
+
+    this.hitStop = Math.max(this.hitStop, e.isBoss ? 0.16 : 0.05);
+    this.camera.addShake(e.isBoss ? 16 : 4.5);
+    this.audio.kill();
+    if (e.isBoss) {
+      this.slowT = 1.1;
+      this.slowScale = 0.28;
+      this.camera.addPunch(0.16);
+      this.audio.clear();
+    } else if (this.aliveEnemyCount() === 0 && this.room.pendingSpawns.length === 0) {
+      // Last kill in the room: finisher slow-mo.
+      this.slowT = 0.55;
+      this.slowScale = 0.3;
+      this.camera.addPunch(0.1);
+    }
+
+    // Drops.
+    const drops = e.isBoss ? 8 : 1 + (Math.random() < 0.35 ? 1 : 0);
+    for (let i = 0; i < drops; i++) this.dropPickup(e.x, e.y, 'coin');
+    if (Math.random() < (e.isBoss ? 1 : 0.34)) this.dropPickup(e.x, e.y, 'ammo');
+    if (Math.random() < (e.isBoss ? 1 : 0.07)) this.dropPickup(e.x, e.y, 'health');
+    if (e.isBoss && Math.random() < 0.8) this.dropPickup(e.x, e.y, 'weapon');
+  }
+
+  private dropPickup(x: number, y: number, kind: Pickup['kind']) {
+    const a = Math.random() * TAU;
+    const s = 60 + Math.random() * 120;
+    this.pickups.push({
+      kind,
+      x, y,
+      vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+      t: 0,
+      weaponId: kind === 'weapon' ? WEAPON_POOL[Math.floor(Math.random() * WEAPON_POOL.length)] : undefined,
+      value: kind === 'coin' ? 25 : kind === 'ammo' ? 1 : 22,
+    });
+  }
+
+  private updatePickups(dt: number) {
+    const p = this.player;
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const k = this.pickups[i];
+      k.t += dt;
+      const d = Math.hypot(p.x - k.x, p.y - k.y);
+      if (d < 150) {
+        // magnet
+        const a = angleTo(k.x, k.y, p.x, p.y);
+        const pull = 620 * (1 - d / 150);
+        k.vx += Math.cos(a) * pull * dt;
+        k.vy += Math.sin(a) * pull * dt;
+      }
+      k.vx = damp(k.vx, 0, 3, dt);
+      k.vy = damp(k.vy, 0, 3, dt);
+      k.x += k.vx * dt;
+      k.y += k.vy * dt;
+      if (d < p.r + 14) {
+        this.pickups.splice(i, 1);
+        this.collect(k);
+      }
+    }
+  }
+
+  private collect(k: Pickup) {
+    const p = this.player;
+    switch (k.kind) {
+      case 'coin':
+        this.coins++;
+        this.score += 25;
+        this.audio.coin();
+        break;
+      case 'ammo': {
+        for (const ws of p.weapons) ws.reserve = Math.min(ws.def.reserveMax, ws.reserve + Math.round(ws.def.reserveMax * 0.28));
+        this.fx.text(p.x, p.y - 34, 'AMMO', '#e8b54a', 14);
+        this.audio.reload(false);
+        break;
+      }
+      case 'health':
+        p.hp = Math.min(p.maxHp, p.hp + k.value);
+        this.fx.text(p.x, p.y - 34, '+SUIT', '#ff8f8f', 15);
+        this.audio.coin();
+        break;
+      case 'weapon': {
+        const id = k.weaponId ?? 'tica';
+        const ws = makeWeapon(id);
+        ws.mag = Math.round(ws.def.mag * this.mods.mag);
+        ws.reserve = Math.round(ws.def.reserveMax * 0.7);
+        if (p.weapons.length < 2) p.weapons.push(ws);
+        else p.weapons[p.slot] = ws;
+        p.slot = p.weapons.length - 1;
+        this.fx.text(p.x, p.y - 40, WEAPONS[id].name, '#f2d98a', 16);
+        this.audio.ui(true);
+        break;
+      }
+    }
+  }
+
+  private updateDaisy(dt: number) {
+    if (!this.hasDaisy) return;
+    const p = this.player;
+    const d = this.daisy;
+    d.t += dt;
+    const tx = p.x - Math.cos(p.aim) * 46 + Math.cos(d.t * 0.7) * 22;
+    const ty = p.y - Math.sin(p.aim) * 46 + Math.sin(d.t * 0.9) * 22;
+    const dx = tx - d.x;
+    const dy = ty - d.y;
+    const dd = Math.hypot(dx, dy);
+    const moving = dd > 6;
+    if (moving) {
+      const sp = Math.min(420, dd * 4);
+      d.x += (dx / dd) * sp * dt;
+      d.y += (dy / dd) * sp * dt;
+      d.face = dampAngle(d.face, Math.atan2(dy, dx), 12, dt);
+    }
+    d.barkCd -= dt;
+    if (d.barkCd <= 0) {
+      // Bark: nearby enemies turn around and lose their nerve.
+      let someone = false;
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        if (Math.hypot(e.x - d.x, e.y - d.y) < 210) {
+          e.stun = Math.max(e.stun, 1.1);
+          e.cd = Math.max(e.cd, 0.8);
+          someone = true;
+        }
+      }
+      this.audio.bark();
+      this.fx.ring(d.x, d.y, 40, 'rgba(255,220,160,0.8)', 0.4);
+      if (someone) this.fx.text(d.x, d.y - 26, 'BARK', '#ffd9a0', 15);
+      d.barkCd = 8 + Math.random() * 4;
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // bullets, props, damage
+  // --------------------------------------------------------------------------
+
+  private updateBullets(dt: number) {
+    const r = this.room;
+    const p = this.player;
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      const px = b.x;
+      const py = b.y;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.life -= dt;
+      const stepLen = Math.hypot(b.x - px, b.y - py);
+      const dx = b.vx;
+      const dy = b.vy;
+      let dead = b.life <= 0;
+
+      if (!dead) {
+        // Props.
+        const hit = rayHitProp(px, py, dx / (Math.hypot(dx, dy) || 1), dy / (Math.hypot(dx, dy) || 1), stepLen, r.props);
+        if (hit) {
+          const hx = px + (dx / (Math.hypot(dx, dy) || 1)) * hit.t;
+          const hy = py + (dy / (Math.hypot(dx, dy) || 1)) * hit.t;
+          this.hitProp(hit.prop, b.dmg, Math.atan2(dy, dx));
+          this.decals?.hole(hx, hy, b.from === 'player' ? 2.4 : 2);
+          dead = true;
+        }
+      }
+
+      if (!dead && b.from === 'player') {
+        for (const e of this.enemies) {
+          if (!e.alive || b.hitIds.includes(e.id)) continue;
+          if (segCircle(px, py, b.x, b.y, e.x, e.y, e.r + b.r)) {
+            const a = Math.atan2(dy, dx);
+            b.hitIds.push(e.id);
+            this.damageEnemy(e, b.dmg, a);
+            this.decals?.hole(e.x - Math.cos(a) * e.r * 0.6, e.y - Math.sin(a) * e.r * 0.6, 2);
+            if (b.pierce > 0) b.pierce--;
+            else dead = true;
+            break;
+          }
+        }
+      } else if (!dead && b.from === 'enemy') {
+        if (p.iFrames <= 0 && p.dashT <= 0 && segCircle(px, py, b.x, b.y, p.x, p.y, p.r + b.r)) {
+          this.hurtPlayer(b.dmg, Math.atan2(dy, dx));
+          dead = true;
+        }
+      }
+
+      // Bounds.
+      if (!dead && (b.x < 20 || b.x > r.w - 20 || b.y < 20 || b.y > r.h - 20)) {
+        this.decals?.hole(clamp(b.x, 20, r.w - 20), clamp(b.y, 20, r.h - 20), 2);
+        dead = true;
+      }
+
+      if (dead) this.bullets.splice(i, 1);
+    }
+  }
+
+  private hitProp(pr: Prop, dmg: number, dir: number) {
+    if (pr.dead || !pr.destructible) return;
+    pr.hp -= dmg;
+    pr.flash = 1;
+    const col = pr.kind === 'mirror' ? '#cfeaf7' : pr.tint;
+    this.fx.debris(pr.x, pr.y, 6, col);
+    if (pr.kind === 'mirror') this.fx.glass(pr.x, pr.y, 12);
+    if (pr.hp <= 0) {
+      pr.dead = true;
+      this.audio.glass();
+      this.fx.glass(pr.x, pr.y, 22);
+      this.fx.debris(pr.x, pr.y, 16, col);
+      this.fx.smoke(pr.x, pr.y, 6);
+      this.decals?.glass(pr.x, pr.y, Math.max(pr.w, pr.h));
+      this.decals?.blood(pr.x, pr.y, 0.4, dir);
+      if (pr.kind === 'chandelier') {
+        this.fx.ring(pr.x, pr.y, 60, 'rgba(255,220,150,0.9)', 0.5);
+        this.audio.explosion();
+        this.camera.addShake(9);
+        this.decals?.scorch(pr.x, pr.y, 70);
+        // Falling crystal damages everyone nearby.
+        for (const e of this.enemies) {
+          if (e.alive && Math.hypot(e.x - pr.x, e.y - pr.y) < 120) this.damageEnemy(e, 45, angleTo(pr.x, pr.y, e.x, e.y));
+        }
+      }
+      this.score += 15;
+    }
+  }
+
+  private hurtPlayer(dmg: number, dir: number) {
+    const p = this.player;
+    if (p.iFrames > 0 || p.dashT > 0 || !p.alive) return;
+    p.hp -= dmg;
+    p.iFrames = 0.75 * this.mods.iframes;
+    p.hitFlash = 1;
+    this.room.damageTaken += dmg;
+    this.combo = 0;
+    this.comboT = 0;
+    this.camera.addShake(6 + dmg * 0.2);
+    this.audio.hurt();
+    this.fx.blood(p.x, p.y, dir, 10);
+    this.decals?.blood(p.x, p.y, 0.5, dir);
+    this.hitStop = Math.max(this.hitStop, 0.06);
+    if (p.hp <= 0) {
+      if (this.markers > 0) {
+        this.markers--;
+        p.hp = p.maxHp * 0.6;
+        p.iFrames = 2.2;
+        this.fx.ring(p.x, p.y, 120, 'rgba(232,181,74,0.95)', 0.7);
+        this.fx.text(p.x, p.y - 60, 'THE MARKER', '#e8b54a', 26);
+        this.audio.boss();
+        this.camera.addPunch(0.14);
+        this.slowT = 0.9;
+        this.slowScale = 0.35;
+        for (const e of this.enemies) {
+          if (e.alive && Math.hypot(e.x - p.x, e.y - p.y) < 220) {
+            e.stun = 1.4;
+            e.knockX += ((e.x - p.x) / 40) * 200;
+            e.knockY += ((e.y - p.y) / 40) * 200;
+          }
+        }
+      } else {
+        p.alive = false;
+        p.hp = 0;
+        this.audio.death();
+        this.audio.stopMusic();
+        this.state = 'gameover';
+        this.gameOverT = 0;
+        this.decals?.blood(p.x, p.y, 2.6, dir);
+        this.fx.blood(p.x, p.y, dir, 30, 1.4);
+        if (this.score > this.best) {
+          this.best = this.score;
+          localStorage.setItem('baba-yaga-best', String(this.best));
+        }
+      }
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // room flow
+  // --------------------------------------------------------------------------
+
+  private remainingEnemies(): number {
+    return this.aliveEnemyCount() + this.room.pendingSpawns.length;
+  }
+
+  private checkRoomClear(dt: number) {
+    const r = this.room;
+    if (r.cleared) {
+      r.clearT += dt;
+      if (r.clearT > 1.5 && this.state === 'playing') {
+        this.openUpgrade();
+      }
+      return;
+    }
+    if (
+      r.wavesSpawned >= r.waves.length &&
+      r.waves.length > 0 &&
+      this.remainingEnemies() === 0
+    ) {
+      r.cleared = true;
+      r.clearT = 0;
+      this.roomsCleared++;
+      this.audio.clear();
+      this.grade = { letter: this.gradeForRoom(), t: 3 };
+      this.banner = { title: 'ROOM CLEAR', sub: this.room.name, t: 1.6, max: 1.6 };
+      for (let i = 0; i < 6; i++) this.dropPickup(this.player.x + (Math.random() - 0.5) * 60, this.player.y + (Math.random() - 0.5) * 60, 'coin');
+      // Top up mags between rooms.
+      for (const ws of this.player.weapons) {
+        ws.reserve = Math.min(ws.def.reserveMax, ws.reserve + Math.round(ws.def.reserveMax * 0.3));
+      }
+    }
+  }
+
+  private gradeForRoom(): string {
+    const r = this.room;
+    const par = 18 + r.waves.length * 12 + (r.isBoss ? 30 : 0);
+    let pts = 0;
+    if (r.time < par) pts += 2;
+    else if (r.time < par * 1.6) pts += 1;
+    if (r.damageTaken < 20) pts += 2;
+    else if (r.damageTaken < 55) pts += 1;
+    if (this.bestCombo >= 6) pts += 1;
+    return pts >= 5 ? 'S' : pts >= 3 ? 'A' : pts >= 1 ? 'B' : 'C';
+  }
+
+  private openUpgrade() {
+    this.state = 'upgrade';
+    const pool = UPGRADES.filter((u) => {
+      if (u.id === 'daisy') return !this.hasDaisy;
+      if (u.id === 'marker') return this.markers < 2;
+      if (u.id === 'gun') return this.player.weapons.length < 2 || this.player.weapons.some((w) => w.def.tier < 3);
+      return true;
+    });
+    // Weighted pick of three distinct upgrades.
+    const weight = (u: Upgrade) => (u.rarity === 'common' ? 3 : u.rarity === 'rare' ? 1.6 : 0.8);
+    const picks: Upgrade[] = [];
+    const avail = [...pool];
+    for (let i = 0; i < 3 && avail.length; i++) {
+      let total = 0;
+      for (const u of avail) total += weight(u);
+      let roll = Math.random() * total;
+      let idx = 0;
+      for (let j = 0; j < avail.length; j++) {
+        roll -= weight(avail[j]);
+        if (roll <= 0) {
+          idx = j;
+          break;
+        }
+      }
+      picks.push(avail.splice(idx, 1)[0]);
+    }
+    this.choices = picks;
+    this.hoverChoice = -1;
+    this.audio.ui(true);
+  }
+
+  // --------------------------------------------------------------------------
+  // render
+  // --------------------------------------------------------------------------
+
+  private draw() {
+    const ctx = this.ctx;
+    const r = this.room;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = '#06070b';
+    ctx.fillRect(0, 0, this.vw, this.vh);
+
+    this.glows.length = 0;
+    const extraLights: { x: number; y: number; r: number; i: number }[] = [];
+    ctx.save();
+    this.camera.apply(ctx, this.dpr);
+
+    // Floor + crime scene. Only the visible slice of each big canvas is blitted.
+    const view = this.camera.visibleRect(2);
+    const sx = clamp(view.x, 0, r.w - 1);
+    const sy = clamp(view.y, 0, r.h - 1);
+    const sw = clamp(view.w + 2, 1, r.w - sx);
+    const sh = clamp(view.h + 2, 1, r.h - sy);
+    if (r.floorCanvas) ctx.drawImage(r.floorCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+    if (this.decals && this.decals.painted) ctx.drawImage(this.decals.canvas, sx, sy, sw, sh, sx, sy, sw, sh);
+    this.lighting.setView(sx, sy, sw, sh);
+
+    this.drawSpawnTelegraphs(ctx);
+
+    // Y-sorted renderables: props, pickups, enemies, the player, Daisy.
+    type Item = { y: number; draw: () => void };
+    const items: Item[] = [];
+    const time = performance.now() / 1000;
+
+    for (const p of r.props) {
+      items.push({
+        y: p.y + p.h / 2,
+        draw: () => {
+          propShadow(ctx, p);
+          drawProp(ctx, p, r.biome, time);
+          if (p.kind === 'chandelier' && !p.dead) {
+            this.glows.push({ x: p.x, y: p.y - p.height, r: 240, color: r.biome.lightColor, a: 0.5 });
+            extraLights.push({ x: p.x, y: p.y - p.height * 0.4, r: 260, i: 0.9 });
+          }
+          if (p.kind === 'sign') {
+            this.glows.push({ x: p.x, y: p.y - p.height, r: 190, color: r.biome.accent, a: 0.55 });
+            extraLights.push({ x: p.x, y: p.y - p.height * 0.5, r: 220, i: 0.85 });
+          }
+        },
+      });
+    }
+
+    for (const k of this.pickups) {
+      items.push({ y: k.y, draw: () => this.drawPickup(ctx, k, time) });
+    }
+
+    for (const e of this.enemies) {
+      items.push({ y: e.y + (e.alive ? 0 : -1), draw: () => this.drawEnemy(ctx, e, time) });
+    }
+
+    if (this.hasDaisy) {
+      items.push({
+        y: this.daisy.y,
+        draw: () => {
+          drawCorgi(ctx, this.daisy.x, this.daisy.y, this.daisy.face, this.daisy.t, true);
+        },
+      });
+    }
+
+    items.push({
+      y: this.player.y,
+      draw: () => {
+        const p = this.player;
+        const ws = p.weapons[p.slot];
+        const blood = clamp(1 - p.hp / p.maxHp, 0, 1);
+        drawHumanoid(ctx, {
+          x: p.x, y: p.y, aim: p.aim, face: p.face, r: p.r,
+          suit: JOHN, blood,
+          gun: p.meleeT > 0 ? 'none' : (ws.def.sound === 'smg' ? 'smg' : ws.def.sound),
+          firing: p.firing,
+          walkPhase: p.walkPhase,
+          moving: Math.hypot(p.vx, p.vy) > 30,
+          flash: p.hitFlash,
+          dead: p.alive ? 0 : 1,
+          melee: p.meleeT > 0 ? 1 : 0,
+          rim: '#ffe6b8',
+        });
+        if (p.iFrames > 0 && p.alive) {
+          ctx.save();
+          ctx.globalAlpha = 0.35 + Math.sin(time * 30) * 0.15;
+          ctx.strokeStyle = '#e8b54a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r * 1.7, 0, TAU);
+          ctx.stroke();
+          ctx.restore();
+        }
+      },
+    });
+
+    items.sort((a, b) => a.y - b.y);
+    for (const it of items) it.draw();
+
+    // Bullets on top.
+    this.drawBullets(ctx);
+    this.fx.draw(ctx);
+
+    // Lighting + bloom.
+    const ambient = this.state === 'title' ? r.biome.ambient + 0.1 : r.biome.ambient;
+    this.lighting.begin(ambient, r.biome.id === 'osaka' ? '#0a0612' : '#0a0c14');
+    // Cull lights to the visible slice, cap the count — fill rate is the budget.
+    const vis = this.camera.visibleRect(0);
+    const inView = (x: number, y: number, rad: number) =>
+      x + rad > vis.x && x - rad < vis.x + vis.w && y + rad > vis.y && y - rad < vis.y + vis.h;
+    this.lighting.add(this.player.x, this.player.y, 250, 0.5);
+    let budget = 14;
+    for (const g of this.glows) {
+      if (budget-- <= 0) break;
+      if (!inView(g.x, g.y, g.r)) continue;
+      this.lighting.add(g.x, g.y, g.r * 0.8, g.a);
+    }
+    for (const l of extraLights) {
+      if (budget-- <= 0) break;
+      if (!inView(l.x, l.y, l.r)) continue;
+      this.lighting.add(l.x, l.y, l.r, l.i);
+    }
+    this.lighting.composite(ctx);
+    let glowBudget = 16;
+    for (const g of this.glows) {
+      if (glowBudget-- <= 0) break;
+      if (!inView(g.x, g.y, g.r)) continue;
+      glow(ctx, g.x, g.y, g.r * 0.7, g.color, g.a * 0.5);
+    }
+
+    ctx.restore();
+
+    this.drawScreenFx(ctx);
+    this.drawHud(ctx);
+    this.drawOverlays(ctx);
+  }
+
+  private drawSpawnTelegraphs(ctx: CanvasRenderingContext2D) {
+    const t = performance.now() / 1000;
+    for (const s of this.room.pendingSpawns) {
+      const k = 1 - clamp(s.t / 0.55, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = '#ff6a5a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 34 * (1.3 - k * 0.3) + Math.sin(t * 20) * 2, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = '#ff6a5a';
+      ctx.beginPath();
+      ctx.ellipse(s.x, s.y + 4, 20 * k, 10 * k, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawPickup(ctx: CanvasRenderingContext2D, k: Pickup, time: number) {
+    const bob = Math.sin(time * 4 + k.x) * 2;
+    ctx.save();
+    ctx.translate(k.x, k.y + bob);
+    drawShadow(ctx, 0, 4, 7, 0.25);
+    if (k.kind === 'coin') {
+      ctx.fillStyle = '#e8b54a';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 6.5, 6.5, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#fff0b8';
+      ctx.beginPath();
+      ctx.ellipse(-1.5, -1.5, 2.4, 2.4, 0, 0, TAU);
+      ctx.fill();
+      this.glows.push({ x: k.x, y: k.y, r: 40, color: '#e8b54a', a: 0.25 });
+    } else if (k.kind === 'ammo') {
+      ctx.fillStyle = '#3a3d47';
+      roundRect(ctx, -7, -5, 14, 10, 2);
+      ctx.fill();
+      ctx.fillStyle = '#d9b45c';
+      ctx.fillRect(-5, -3, 3, 6);
+      ctx.fillRect(-1, -3, 3, 6);
+      ctx.fillRect(3, -3, 3, 6);
+    } else if (k.kind === 'health') {
+      ctx.fillStyle = '#f2f3f7';
+      roundRect(ctx, -7, -8, 14, 16, 3);
+      ctx.fill();
+      ctx.fillStyle = '#8d1f24';
+      ctx.fillRect(-1.6, -5, 3.2, 10);
+      ctx.fillRect(-5, -1.6, 10, 3.2);
+    } else {
+      ctx.fillStyle = '#22242b';
+      ctx.fillRect(-11, -2, 22, 4);
+      ctx.fillRect(-4, 0, 5, 8);
+      ctx.fillStyle = '#e8b54a';
+      ctx.fillRect(6, -2, 5, 1.4);
+      this.glows.push({ x: k.x, y: k.y, r: 60, color: '#e8b54a', a: 0.3 });
+    }
+    ctx.restore();
+  }
+
+  private drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy, time: number) {
+    const dead = e.alive ? 0 : e.deathT;
+    // Telegraph tell.
+    if (e.state === 'telegraph' && e.alive) {
+      const k = e.laser;
+      ctx.save();
+      ctx.globalAlpha = 0.35 + k * 0.5;
+      ctx.strokeStyle = e.kind === 'sniper' ? '#ff5a5a' : '#ffb05a';
+      ctx.lineWidth = e.kind === 'sniper' ? 1.6 : 2.4;
+      ctx.setLineDash(e.kind === 'sniper' ? [10, 6] : []);
+      const len = e.kind === 'sniper' ? 900 : 90;
+      ctx.beginPath();
+      ctx.moveTo(e.x, e.y);
+      ctx.lineTo(e.x + Math.cos(e.aim) * len * k, e.y + Math.sin(e.aim) * len * k);
+      ctx.stroke();
+      ctx.restore();
+      this.glows.push({
+        x: e.x + Math.cos(e.aim) * e.r * 2, y: e.y + Math.sin(e.aim) * e.r * 2,
+        r: 60 * k, color: '#ffb05a', a: 0.4 * k,
+      });
+    }
+    if (e.stun > 0 && e.alive) {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = '#ffd9a0';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < 3; i++) {
+        const a = time * 6 + (i / 3) * TAU;
+        ctx.beginPath();
+        ctx.arc(e.x + Math.cos(a) * 16, e.y - 26 + Math.sin(a) * 5, 2.2, 0, TAU);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (e.isBoss && e.alive) this.glows.push({ x: e.x, y: e.y, r: e.r * 2.6, color: '#e8b54a', a: 0.3 });
+
+    drawHumanoid(ctx, {
+      x: e.x, y: e.y, aim: e.aim, face: e.face, r: e.r,
+      suit: e.suit,
+      blood: clamp(1 - e.hp / e.maxHp, 0, 1) * 0.8,
+      gun: e.weapon,
+      firing: e.state === 'telegraph' ? 0.4 : 0,
+      walkPhase: time * 12 + e.id,
+      moving: Math.hypot(e.vx, e.vy) > 24,
+      flash: e.hitFlash,
+      dead,
+      rim: e.isBoss ? '#ffd98a' : '#cfe0ff',
+      scale: e.isBoss ? 1.1 : 1,
+      shadow: e.alive,
+    });
+
+    if (e.isBoss && e.alive) {
+      // A marker ring, so the Cleaner reads as the thing to respect.
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.scale(1, 0.42);
+      ctx.strokeStyle = 'rgba(232,181,74,0.5)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, e.r * 1.6, e.r * 1.8, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (e.kind === 'shield' && e.alive) {
+      // Frontal plate.
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.rotate(e.aim);
+      ctx.fillStyle = '#5a6272';
+      roundRect(ctx, e.r * 0.9, -e.r * 1.1, 7, e.r * 2.2, 3);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(220,235,255,0.5)';
+      roundRect(ctx, e.r * 0.95, -e.r * 1.0, 2.4, e.r * 2, 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (e.isBoss && e.alive) {
+      // Boss name + hp is drawn in screen space by the HUD; add a crown glow.
+      this.glows.push({ x: e.x, y: e.y - 20, r: 150, color: '#e8b54a', a: 0.3 });
+    }
+  }
+
+  private drawBullets(ctx: CanvasRenderingContext2D) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (const b of this.bullets) {
+      const a = Math.atan2(b.vy, b.vx);
+      const len = b.kind === 'rifle' ? 30 : b.from === 'enemy' ? 13 : 17;
+      const col = b.from === 'player' ? '255,236,190' : '255,150,110';
+      // Two-pass stroke reads as a glowing tracer without a per-bullet gradient.
+      ctx.strokeStyle = `rgba(${col},0.22)`;
+      ctx.lineWidth = b.r * 2.4;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - Math.cos(a) * len, b.y - Math.sin(a) * len);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(${col},0.9)`;
+      ctx.lineWidth = b.r * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - Math.cos(a) * len * 0.6, b.y - Math.sin(a) * len * 0.6);
+      ctx.stroke();
+      ctx.fillStyle = `rgba(${col},1)`;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r * 0.6, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+    this.glows.push({ x: this.player.x, y: this.player.y, r: 90, color: '#ffe0a8', a: this.player.muzzle > 0 ? 0.45 : 0.1 });
+  }
+
+  private drawScreenFx(ctx: CanvasRenderingContext2D) {
+    const r = this.room;
+    if (r.biome.rain) {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.strokeStyle = '#9fd8ff';
+      ctx.lineWidth = 1.2;
+      const t = performance.now() / 1000;
+      for (let i = 0; i < 90; i++) {
+        const x = ((i * 137.5 + t * 260) % (this.vw + 200)) - 100;
+        const y = ((i * 91.3 + t * 900) % (this.vh + 120)) - 60;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - 6, y + 22);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Vignette + blood vignette when low. The gradient is cached per size.
+    const p = this.player;
+    const hpFrac = clamp(p.hp / p.maxHp, 0, 1);
+    ctx.drawImage(this.vignette(), 0, 0, this.vw, this.vh);
+
+    if (hpFrac < 0.4 && p.alive) {
+      const pulse = 0.16 + Math.sin(performance.now() / 260) * 0.05;
+      const bg = ctx.createRadialGradient(
+        this.vw / 2, this.vh / 2, Math.min(this.vw, this.vh) * 0.25,
+        this.vw / 2, this.vh / 2, Math.max(this.vw, this.vh) * 0.7,
+      );
+      bg.addColorStop(0, 'rgba(140,20,30,0)');
+      bg.addColorStop(1, `rgba(140,20,30,${pulse * (1 - hpFrac / 0.4)})`);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, this.vw, this.vh);
+    }
+
+    if (this.timeScale < 0.9) {
+      ctx.save();
+      ctx.globalAlpha = clamp((1 - this.timeScale) * 0.5, 0, 0.4);
+      ctx.fillStyle = '#0a1420';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+      ctx.restore();
+    }
+  }
+
+  private vignetteCanvas: HTMLCanvasElement | null = null;
+  private vignetteKey = '';
+  private vignette(): HTMLCanvasElement {
+    const key = `${Math.round(this.vw)}x${Math.round(this.vh)}`;
+    if (this.vignetteCanvas && this.vignetteKey === key) return this.vignetteCanvas;
+    const c = document.createElement('canvas');
+    c.width = Math.max(2, Math.round(this.vw / 2));
+    c.height = Math.max(2, Math.round(this.vh / 2));
+    const g2 = c.getContext('2d')!;
+    const g = g2.createRadialGradient(
+      c.width / 2, c.height / 2, Math.min(c.width, c.height) * 0.34,
+      c.width / 2, c.height / 2, Math.max(c.width, c.height) * 0.78,
+    );
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.6, 'rgba(0,0,0,0.22)');
+    g.addColorStop(1, 'rgba(0,0,0,0.62)');
+    g2.fillStyle = g;
+    g2.fillRect(0, 0, c.width, c.height);
+    this.vignetteCanvas = c;
+    this.vignetteKey = key;
+    return c;
+  }
+
+  // --------------------------------------------------------------------------
+  // HUD + overlays
+  // --------------------------------------------------------------------------
+
+  private text(
+    ctx: CanvasRenderingContext2D, str: string, x: number, y: number,
+    opts: { size?: number; color?: string; align?: CanvasTextAlign; weight?: string; spacing?: string; alpha?: number } = {},
+  ) {
+    ctx.save();
+    ctx.font = `${opts.weight ?? '700'} ${opts.size ?? 16}px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace`;
+    ctx.textAlign = opts.align ?? 'left';
+    ctx.textBaseline = 'alphabetic';
+    if (opts.spacing) {
+      (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = opts.spacing;
+    }
+    ctx.globalAlpha = opts.alpha ?? 1;
+    ctx.fillStyle = opts.color ?? '#e8e6df';
+    ctx.fillText(str, x, y);
+    if (opts.spacing) (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px';
+    ctx.restore();
+  }
+
+  private drawHud(ctx: CanvasRenderingContext2D) {
+    if (this.state === 'title') return;
+    const p = this.player;
+    const ws = p.weapons[p.slot];
+    const cap = Math.round(ws.def.mag * this.mods.mag);
+
+    // --- top left: room info ---
+    this.text(ctx, `FLOOR ${this.room.floor} · ROOM ${this.roomIndex + 1}`, 26, 40, { size: 13, color: '#9aa0ad', spacing: '2px' });
+    this.text(ctx, this.room.name, 26, 62, { size: 17, color: '#e8e6df', spacing: '1px' });
+    const left = this.remainingEnemies();
+    if (left > 0 && this.state === 'playing') {
+      this.text(ctx, `${left} LEFT`, 26, 86, { size: 13, color: '#ff8f6a', spacing: '2px' });
+    } else if (this.room.cleared) {
+      this.text(ctx, 'CLEARED', 26, 86, { size: 13, color: '#8fd694', spacing: '2px' });
+    }
+
+    // --- top right: score / combo ---
+    this.text(ctx, String(this.score).padStart(6, '0'), this.vw - 26, 46, { size: 26, color: '#f2d98a', align: 'right', spacing: '2px' });
+    this.text(ctx, `COINS ${this.coins}   BEST ${this.best}`, this.vw - 26, 68, { size: 12, color: '#9aa0ad', align: 'right', spacing: '1px' });
+
+    if (this.combo > 1 && this.comboT > 0) {
+      const k = clamp(this.comboT / (2.5 * this.mods.comboWindow), 0, 1);
+      const w = 170;
+      const x = this.vw - 26 - w;
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      roundRect(ctx, x, 80, w, 7, 3.5);
+      ctx.fill();
+      ctx.fillStyle = this.combo >= 6 ? '#ff7a5a' : '#e8b54a';
+      roundRect(ctx, x, 80, w * k, 7, 3.5);
+      ctx.fill();
+      ctx.restore();
+      this.text(ctx, `GUN KATA ×${this.mult.toFixed(2).replace(/\.00$/, '')}`, this.vw - 26, 106, {
+        size: 15, color: this.combo >= 6 ? '#ff9a7a' : '#f2d98a', align: 'right', spacing: '1px',
+      });
+    }
+
+    // --- boss bar ---
+    const boss = this.enemies.find((e) => e.isBoss && e.alive);
+    if (boss) {
+      const w = Math.min(520, this.vw - 200);
+      const x = this.vw / 2 - w / 2;
+      ctx.save();
+      ctx.fillStyle = 'rgba(10,10,14,0.7)';
+      roundRect(ctx, x - 3, 26, w + 6, 20, 6);
+      ctx.fill();
+      ctx.fillStyle = '#8d1f24';
+      roundRect(ctx, x, 29, w * clamp(boss.hp / boss.maxHp, 0, 1), 14, 5);
+      ctx.fill();
+      ctx.restore();
+      this.text(ctx, 'THE CLEANER', this.vw / 2, 22, { size: 12, color: '#e8b54a', align: 'center', spacing: '4px' });
+    }
+
+    // --- bottom left: suit, markers, dash, focus ---
+    const bx = 26;
+    const by = this.vh - 96;
+    this.text(ctx, 'SUIT', bx, by - 8, { size: 11, color: '#9aa0ad', spacing: '3px' });
+    const hpw = 220;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    roundRect(ctx, bx, by, hpw, 12, 4);
+    ctx.fill();
+    const frac = clamp(p.hp / p.maxHp, 0, 1);
+    const grad = ctx.createLinearGradient(bx, by, bx + hpw, by);
+    grad.addColorStop(0, '#8d1f24');
+    grad.addColorStop(1, '#c94a4a');
+    ctx.fillStyle = grad;
+    roundRect(ctx, bx, by, hpw * frac, 12, 4);
+    ctx.fill();
+    // blood stains on the bar as it drops
+    if (frac < 0.999) {
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = '#4d0a12';
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.ellipse(bx + hpw * frac * (0.3 + i * 0.2), by + 6, 5, 4, 0, 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    let ox = bx;
+    for (let i = 0; i < Math.max(1, this.markers); i++) {
+      ctx.save();
+      ctx.fillStyle = i < this.markers ? '#e8b54a' : 'rgba(255,255,255,0.15)';
+      ctx.beginPath();
+      ctx.arc(ox + 7 + i * 20, by + 32, 7, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    this.text(ctx, 'MARKER', ox + 8 + Math.max(1, this.markers) * 20, by + 36, { size: 11, color: '#9aa0ad', spacing: '2px' });
+
+    // dash + focus meters
+    const dashK = clamp(1 - p.dashCd / (1.15 * this.mods.dashCd), 0, 1);
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    roundRect(ctx, bx, by + 50, 100, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = dashK >= 1 ? '#cfe4ff' : '#7f93b0';
+    roundRect(ctx, bx, by + 50, 100 * dashK, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    roundRect(ctx, bx + 112, by + 50, 100, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = '#e8b54a';
+    roundRect(ctx, bx + 112, by + 50, 100 * clamp(p.focus / (3 * this.mods.focusMax), 0, 1), 6, 3);
+    ctx.fill();
+    ctx.restore();
+    this.text(ctx, 'DASH', bx, by + 72, { size: 10, color: '#9aa0ad', spacing: '2px' });
+    this.text(ctx, 'FOCUS', bx + 112, by + 72, { size: 10, color: '#9aa0ad', spacing: '2px' });
+
+    // --- bottom centre: weapon ---
+    const wx = this.vw / 2;
+    const wy = this.vh - 52;
+    this.text(ctx, ws.def.name, wx, wy - 14, { size: 14, color: '#e8e6df', align: 'center', spacing: '3px' });
+    // magazine pips
+    const pipW = Math.min(11, 240 / Math.max(1, cap));
+    const totalW = cap * pipW;
+    let sx = wx - totalW / 2;
+    for (let i = 0; i < cap; i++) {
+      ctx.save();
+      ctx.fillStyle = i < ws.mag ? '#f2d98a' : 'rgba(255,255,255,0.14)';
+      ctx.fillRect(sx, wy, pipW - 2.5, 12);
+      ctx.restore();
+      sx += pipW;
+    }
+    this.text(ctx, `${ws.mag} / ${ws.reserve}`, wx + totalW / 2 + 16, wy + 11, { size: 14, color: '#c9c6bd', spacing: '1px' });
+
+    if (p.reloadT > 0) {
+      const k = 1 - p.reloadT / p.reloadTotal;
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      roundRect(ctx, wx - 90, wy + 20, 180, 6, 3);
+      ctx.fill();
+      ctx.fillStyle = '#8fd694';
+      roundRect(ctx, wx - 90, wy + 20, 180 * k, 6, 3);
+      ctx.fill();
+      ctx.restore();
+      this.text(ctx, 'RELOADING', wx, wy + 42, { size: 11, color: '#8fd694', align: 'center', spacing: '3px' });
+    } else if (ws.mag === 0 && ws.reserve === 0) {
+      this.text(ctx, 'EMPTY — WHIP HIM', wx, wy + 34, { size: 12, color: '#ff8f6a', align: 'center', spacing: '2px' });
+    }
+
+    // weapon slots
+    if (p.weapons.length > 1) {
+      p.weapons.forEach((w, i) => {
+        const label = `${i + 1} ${w.def.name}`;
+        this.text(ctx, label, 26, this.vh - 140 + i * 18, {
+          size: 11, color: i === p.slot ? '#f2d98a' : '#6b6f7d', spacing: '1px',
+        });
+      });
+    }
+
+    // --- crosshair ---
+    if (this.state === 'playing' && !this.input.usingTouch) {
+      const cx = this.input.px;
+      const cy = this.input.py;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(242,217,138,0.9)';
+      ctx.lineWidth = 1.6;
+      const gap = 6 + this.player.recoil * 14;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        ctx.beginPath();
+        ctx.moveTo(cx + dx * gap, cy + dy * gap);
+        ctx.lineTo(cx + dx * (gap + 7), cy + dy * (gap + 7));
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(242,217,138,0.9)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 1.6, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // --- banner ---
+    if (this.banner) {
+      const b = this.banner;
+      const k = clamp(b.t / b.max, 0, 1);
+      const a = k > 0.8 ? (1 - k) / 0.2 : Math.min(1, k / 0.25);
+      ctx.save();
+      ctx.globalAlpha = a;
+      this.text(ctx, b.title, this.vw / 2, this.vh * 0.34, { size: 46, color: '#f2f0e8', align: 'center', spacing: '8px' });
+      this.text(ctx, b.sub, this.vw / 2, this.vh * 0.34 + 30, { size: 15, color: '#b9b4a6', align: 'center', spacing: '4px' });
+      ctx.restore();
+    }
+
+    // --- grade ---
+    if (this.grade) {
+      const g = this.grade;
+      const a = clamp(g.t / 3, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, a * 2);
+      const col = g.letter === 'S' ? '#f2d98a' : g.letter === 'A' ? '#8fd694' : g.letter === 'B' ? '#9ab6d6' : '#b9b4a6';
+      this.text(ctx, g.letter, this.vw - 90, this.vh * 0.4, { size: 96, color: col, align: 'center' });
+      this.text(ctx, 'RANK', this.vw - 90, this.vh * 0.4 + 24, { size: 12, color: '#9aa0ad', align: 'center', spacing: '4px' });
+      ctx.restore();
+    }
+
+    // --- seed ---
+    this.text(ctx, `SEED ${this.seedText}`, this.vw - 26, this.vh - 18, { size: 10, color: '#4e525c', align: 'right', spacing: '2px' });
+    this.text(
+      ctx, this.muted ? 'MUTED (M)' : '', 26, this.vh - 18, { size: 10, color: '#4e525c', spacing: '2px' },
+    );
+  }
+
+  private drawOverlays(ctx: CanvasRenderingContext2D) {
+    if (this.state === 'title') this.drawTitle(ctx);
+    else if (this.state === 'paused') this.drawPaused(ctx);
+    else if (this.state === 'upgrade') this.drawUpgrade(ctx);
+    else if (this.state === 'gameover') this.drawGameOver(ctx);
+  }
+
+  private veil(ctx: CanvasRenderingContext2D, a: number) {
+    ctx.save();
+    ctx.fillStyle = `rgba(6,7,11,${a})`;
+    ctx.fillRect(0, 0, this.vw, this.vh);
+    ctx.restore();
+  }
+
+  private drawTitle(ctx: CanvasRenderingContext2D) {
+    this.veil(ctx, 0.62);
+    const t = this.titleT;
+    const cx = this.vw / 2;
+
+    this.text(ctx, 'A GUN-FU ARENA', cx, this.vh * 0.24, { size: 13, color: '#e8b54a', align: 'center', spacing: '10px' });
+    this.text(ctx, 'BABA YAGA', cx, this.vh * 0.24 + 82, { size: Math.min(96, this.vw / 9), color: '#f4f2ea', align: 'center', spacing: '6px' });
+
+    // underline
+    ctx.save();
+    ctx.strokeStyle = '#8d1f24';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 150, this.vh * 0.24 + 104);
+    ctx.lineTo(cx + 150, this.vh * 0.24 + 104);
+    ctx.stroke();
+    ctx.restore();
+
+    const lines: [string, string][] = [
+      ['MOVE', 'W A S D'],
+      ['AIM', 'MOUSE'],
+      ['FIRE', 'LEFT CLICK'],
+      ['PISTOL WHIP', 'RIGHT CLICK / F'],
+      ['KNEE SLIDE (I-FRAMES)', 'SHIFT / SPACE'],
+      ['RELOAD', 'R'],
+      ['SWAP GUN', 'Q'],
+      ['FOCUS (BULLET TIME)', 'HOLD E'],
+      ['PAUSE', 'ESC'],
+    ];
+    const y0 = this.vh * 0.52;
+    lines.forEach(([k, v], i) => {
+      const col = i % 2 === 0 ? cx - 330 : cx + 40;
+      const row = Math.floor(i / 2) * 26;
+      this.text(ctx, k, col, y0 + row, { size: 12, color: '#9aa0ad', spacing: '1px' });
+      this.text(ctx, v, col + 210, y0 + row, { size: 12, color: '#e8e6df', spacing: '1px' });
+    });
+
+    const diff = DIFFS[this.diffIndex];
+    this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, this.vh * 0.82, { size: 13, color: '#f2d98a', align: 'center', spacing: '3px' });
+
+    const pulse = 0.55 + Math.sin(t * 3) * 0.35;
+    this.text(ctx, 'CLICK OR PRESS ANY KEY', cx, this.vh * 0.89, { size: 16, color: '#f4f2ea', align: 'center', spacing: '6px', alpha: pulse });
+    this.text(ctx, `BEST ${this.best}   ·   SEED ${this.seedText}`, cx, this.vh * 0.94, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
+  }
+
+  private drawPaused(ctx: CanvasRenderingContext2D) {
+    this.veil(ctx, 0.66);
+    const cx = this.vw / 2;
+    this.text(ctx, 'PAUSED', cx, this.vh / 2 - 40, { size: 54, color: '#f4f2ea', align: 'center', spacing: '8px' });
+    this.text(ctx, 'ESC TO RESUME  ·  R FOR A NEW RUN  ·  M TO MUTE', cx, this.vh / 2 + 6, {
+      size: 13, color: '#9aa0ad', align: 'center', spacing: '2px',
+    });
+    this.text(ctx, `SCORE ${this.score}   ·   FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}   ·   KILLS ${this.kills}`, cx, this.vh / 2 + 34, {
+      size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
+    });
+    if (this.takenUpgrades.length) {
+      const names = this.takenUpgrades.map((id) => UPGRADES.find((u) => u.id === id)?.name ?? id).join('  ·  ');
+      this.text(ctx, names.slice(0, 120), cx, this.vh / 2 + 62, { size: 11, color: '#6b6f7d', align: 'center', spacing: '1px' });
+    }
+  }
+
+  private drawUpgrade(ctx: CanvasRenderingContext2D) {
+    this.veil(ctx, 0.72);
+    const cx = this.vw / 2;
+    this.text(ctx, 'THE CONTINENTAL', cx, this.vh / 2 - 130, { size: 15, color: '#e8b54a', align: 'center', spacing: '8px' });
+    this.text(ctx, 'CHOOSE ONE', cx, this.vh / 2 - 96, { size: 30, color: '#f4f2ea', align: 'center', spacing: '6px' });
+
+    const rects = this.cardRects();
+    const colOf = (r: Upgrade['rarity']) => (r === 'legend' ? '#f2d98a' : r === 'rare' ? '#9ab6d6' : '#b9b4a6');
+    this.choices.forEach((u, i) => {
+      const r = rects[i];
+      const hover = this.hoverChoice === i;
+      ctx.save();
+      ctx.fillStyle = hover ? 'rgba(30,32,40,0.98)' : 'rgba(18,20,26,0.94)';
+      roundRect(ctx, r.x, r.y, r.w, r.h, 10);
+      ctx.fill();
+      ctx.strokeStyle = hover ? colOf(u.rarity) : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = hover ? 2.5 : 1.2;
+      roundRect(ctx, r.x, r.y, r.w, r.h, 10);
+      ctx.stroke();
+      ctx.restore();
+
+      this.text(ctx, `${i + 1}`, r.x + 16, r.y + 30, { size: 13, color: '#6b6f7d', spacing: '2px' });
+      this.text(ctx, u.rarity.toUpperCase(), r.x + r.w - 16, r.y + 30, { size: 10, color: colOf(u.rarity), align: 'right', spacing: '3px' });
+      // word wrap the description
+      const words = u.desc.split(' ');
+      let line = '';
+      let ly = r.y + 96;
+      const lines: string[] = [];
+      for (const w of words) {
+        if ((line + w).length > 22) {
+          lines.push(line.trim());
+          line = '';
+        }
+        line += `${w} `;
+      }
+      if (line.trim()) lines.push(line.trim());
+      lines.slice(0, 3).forEach((l, k) => {
+        this.text(ctx, l, r.x + 18, ly + k * 20, { size: 13, color: '#c9c6bd', spacing: '0.5px' });
+      });
+      // name is drawn last so it sits on top
+      const nameLines = u.name.length > 16 ? [u.name.slice(0, 15), u.name.slice(15)] : [u.name];
+      nameLines.forEach((l, k) => {
+        this.text(ctx, l, r.x + 18, r.y + 62 + k * 26, { size: 20, color: colOf(u.rarity), spacing: '1px' });
+      });
+    });
+
+    this.text(ctx, 'CLICK OR PRESS 1 · 2 · 3', cx, this.vh / 2 + 190, { size: 12, color: '#9aa0ad', align: 'center', spacing: '4px' });
+  }
+
+  private drawGameOver(ctx: CanvasRenderingContext2D) {
+    this.veil(ctx, 0.78);
+    const cx = this.vw / 2;
+    const k = clamp(this.gameOverT / 0.8, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = k;
+    this.text(ctx, 'EXCOMMUNICATED', cx, this.vh / 2 - 90, { size: 46, color: '#f4f2ea', align: 'center', spacing: '8px' });
+    this.text(ctx, 'he got you', cx, this.vh / 2 - 58, { size: 13, color: '#8d1f24', align: 'center', spacing: '4px' });
+
+    const rows: [string, string][] = [
+      ['SCORE', String(this.score)],
+      ['BEST', String(this.best)],
+      ['ROOMS CLEARED', String(this.roomsCleared)],
+      ['KILLS', String(this.kills)],
+      ['BEST GUN KATA', `×${this.bestCombo}`],
+      ['COINS', String(this.coins)],
+      ['TIME', `${Math.floor(this.runTime / 60)}:${String(Math.floor(this.runTime % 60)).padStart(2, '0')}`],
+    ];
+    rows.forEach(([label, val], i) => {
+      const y = this.vh / 2 - 10 + i * 26;
+      this.text(ctx, label, cx - 170, y, { size: 13, color: '#9aa0ad', spacing: '2px' });
+      this.text(ctx, val, cx + 170, y, { size: 15, color: '#e8e6df', align: 'right', spacing: '1px' });
+    });
+
+    if (this.gameOverT > 0.8) {
+      const pulse = 0.5 + Math.sin(this.gameOverT * 3) * 0.35;
+      this.text(ctx, 'ANY KEY — RUN IT AGAIN', cx, this.vh / 2 + 200, {
+        size: 15, color: '#f2d98a', align: 'center', spacing: '5px', alpha: pulse,
+      });
+    }
+    ctx.restore();
+  }
+}
+
+/** Hook for the screenshot/smoke-test tooling. */
+declare global {
+  interface Window {
+    __game?: Game;
+  }
+}

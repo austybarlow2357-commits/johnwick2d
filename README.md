@@ -1,0 +1,115 @@
+# BABA YAGA
+
+> *a gun-fu arena, in the shape of a floor plan.*
+
+A top-down twin-stick shooter built from the frame of the **John Wick: Chapter 4**
+top-down shootout — marble lobby, brass casings, a floor that remembers every shot.
+Everything on screen is drawn by code and every sound is synthesized by the WebAudio
+API. **Zero external art or audio assets.**
+
+```
+npm install
+npm run build     # tsc --noEmit && vite build  ->  dist/
+npm start         # serve dist/ on http://localhost:4173
+npm run dev       # vite dev server with HMR
+```
+
+Then open <http://localhost:4173>.
+
+---
+
+## Controls
+
+| Action | Keyboard / mouse | Gamepad |
+| --- | --- | --- |
+| Move | `WASD` / arrows | left stick |
+| Aim | mouse | right stick |
+| Fire | hold left mouse | `RT` |
+| Pistol whip | right mouse / `F` | `X` |
+| Knee slide (i-frames) | `Shift` / `Space` | `LB` |
+| Reload | `R` | `B` |
+| Swap gun | `Q` | `Y` |
+| Focus (bullet time) | hold `E` | hold `LT` |
+| Pause | `Esc` / `P` | `Start` |
+| Mute | `M` | — |
+| Difficulty | `1` `2` `3` on the title screen | — |
+
+Touch works too: a virtual stick on the left, aim-and-fire anywhere on the right.
+
+URL params: `?seed=ANYTHING` for a reproducible run, `?auto=1` to skip the title card.
+
+---
+
+## The loop
+
+Rooms are generated from five symmetric layout templates. Clear a room, pick one of
+three upgrades, walk through the door. Four biomes cycle — **The New York Continental
+→ Osaka → Berlin → Paris** — and every fifth room is a boss: **THE CLEANER**, who does
+not miss twice.
+
+Eight enemy archetypes, each a puzzle:
+
+| | |
+| --- | --- |
+| **rusher** | sprints at you with a knife. Kill him at range or eat him. |
+| **flanker** | runs the long way round. Watch your periphery. |
+| **gunner** | stands off and shoots. The baseline. |
+| **shotgunner** | closes distance, then shouts. |
+| **shield** | a frontal plate. Only hurts from the side or behind. |
+| **sniper** | telegraphs a line, then commits to it. |
+| **brute** | big, slow, hits like a car. |
+| **the Cleaner** | boss. Shotgun, discipline, no mercy. |
+
+Systems that matter:
+
+- **Blood is the health bar.** No numeric suit meter — the suit tears and shows it.
+- **Gun kata.** Kills inside a window chain a combo multiplier. Chained kills pay more.
+- **Knee slide** gives i-frames. It is also how you cross a sniper's line.
+- **Focus** is bullet time; it drains a bar and ducks the music.
+- **Marker** — one revive per run, spent like a favour called in.
+- **Daisy**, the corgi, is an upgrade. She is also a distraction.
+- **The floor remembers.** Blood, brass and bullet holes are baked into a per-room
+  decal layer and stay until the room is left.
+
+---
+
+## Layout
+
+```
+src/
+  core/       math (seeded RNG, damping), input, camera, synthesized audio
+  data/       palette + biomes + enemy definitions
+  game/       types, weapons, roomgen, physics, fx, the Game class
+  render/     props (baked floors), characters, decals, lighting
+tools/
+  serve.mjs   zero-dependency static server for dist/
+  shot.mjs    headless Chrome via CDP: screenshot, JS eval, error probe
+```
+
+`window.__game` is exposed at runtime, and `window.__errors` collects runtime errors —
+which is how the screenshot harness doubles as a smoke test:
+
+```
+node tools/shot.mjs "?auto=1&seed=QQ" combat.png 1600 900 2500 "<js to eval>"
+```
+
+The last argument is evaluated in the page before the capture, so a frame can be staged
+(spawn enemies, hold the trigger, force a room) and the run's fps, state and errors come
+back on stdout. No puppeteer, no Playwright — raw CDP over a `WebSocket`, and the child
+process is `SIGKILL`ed at the end so it can never hang.
+
+---
+
+## Notes on the implementation
+
+- **2D, deliberately.** The reference shot *is* a floor plan. 2D gives exact hit
+  detection and a fast iterate-and-look loop; the renderer is isolated behind
+  `draw()` so three.js could be dropped in later without touching the game.
+- **Fake height.** Props and characters are drawn as a footprint plus an extruded top
+  face with a projected shadow — enough to read as volume from above.
+- **Lighting** is a darkness layer with lights punched out of it (`destination-out`),
+  plus an additive bloom pass. Both are clipped to the visible slice of the room, and
+  bloom uses cached radial sprites rather than per-frame gradients. Fill rate is the
+  budget; that's what keeps it smooth with 15 enemies and a screen full of tracers.
+- **Music** is a 96bpm scheduler over the same audio graph as the SFX, so bullet time
+  can duck and detune it for free.
