@@ -9,12 +9,29 @@ API. **Zero external art or audio assets.**
 
 ```
 npm install
+npm run play      # build if stale, serve, open the browser
+```
+
+That is the whole thing. `npm run play` looks for a server already running, builds only
+if `src/` is newer than `dist/`, then opens <http://localhost:4173>.
+
+```bash
+npm run play -- --dev           # vite dev server, hot reload on save
+npm run play -- --seed=BABA     # a run you can replay exactly
+npm run play -- --auto          # skip the title card
+npm run play -- --port=8080     # somewhere other than 4173
+npm run play -- --no-open       # serve without opening a browser
+```
+
+The long way round, if you want the pieces:
+
+```
 npm run build     # tsc --noEmit && vite build  ->  dist/
 npm start         # serve dist/ on http://localhost:4173
 npm run dev       # vite dev server with HMR
+npm run bot       # headless 300-second playtest, prints what happened
+npm run shot      # a screenshot over CDP, for checking the look
 ```
-
-Then open <http://localhost:4173>.
 
 ---
 

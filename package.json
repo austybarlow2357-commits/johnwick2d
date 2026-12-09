@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "start": "node tools/serve.mjs",
     "serve": "node tools/serve.mjs",
+    "play": "node tools/play.mjs",
     "test": "vitest run",
     "shot": "node tools/shot.mjs",
     "bot": "node tools/shot.mjs \"?auto=1\" bot.png 1200 750 1400 \"$(cat tools/bot.js)\""

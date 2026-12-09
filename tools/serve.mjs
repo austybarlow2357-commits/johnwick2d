@@ -24,6 +24,12 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://localhost:${port}`);
   let path = normalize(decodeURIComponent(url.pathname));
   if (path === '/' || path === '.') path = '/index.html';
+  // A marker tools/play.mjs pings to find out whether a server is already up.
+  if (url.pathname === '/__ping') {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end('baba-yaga');
+    return;
+  }
   const file = join(root, path);
   try {
     const s = await stat(file);
@@ -44,6 +50,14 @@ const server = createServer(async (req, res) => {
       res.end('run `npm run build` first');
     }
   }
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`port ${port} is already taken — set PORT or pass --port=NNNN`);
+    process.exit(1);
+  }
+  throw err;
 });
 
 server.listen(port, () => {
