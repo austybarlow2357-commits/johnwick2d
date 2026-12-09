@@ -21,7 +21,7 @@ const CHROME =
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ].find((p) => existsSync(p)) ?? 'chrome';
 
-const [query = '?auto=1', out = 'game.png', w = '1600', h = '900', waitMs = '3500', js = ''] =
+const [query = '?auto=1', out = 'game.png', w = '1600', h = '900', waitMs = '3500', js = '', lateJs = '', holdKeys = ''] =
   process.argv.slice(2);
 const base = process.env.URL ?? 'http://localhost:4173';
 const port = 9333;
@@ -96,6 +96,15 @@ try {
   });
   await send('Page.navigate', { url });
   await sleep(Number(waitMs));
+  if (holdKeys.trim()) {
+    // Dispatch after boot: the game's key listeners attach on load.
+    for (const code of holdKeys.split(',')) {
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: code.replace('Key', '').toLowerCase(), windowsVirtualKeyCode: code.charCodeAt(3) });
+    }
+    await sleep(300);
+    const chk = await send('Runtime.evaluate', { expression: 'JSON.stringify({held:[...(window.__game?.input?.held??[])]})', returnByValue: true });
+    console.log('held after dispatch:', chk?.result?.value);
+  }
   if (js.trim()) {
     const res = await send('Runtime.evaluate', { expression: js, awaitPromise: false, returnByValue: true });
     if (res?.result?.value !== undefined) console.log(JSON.stringify(res.result.value));
@@ -105,6 +114,10 @@ try {
   await writeFile(file, Buffer.from(shot.data, 'base64'));
   // Late probes (setTimeout chains) may still be reporting; give them a beat.
   await sleep(4400);
+  if (lateJs.trim()) {
+    const late = await send('Runtime.evaluate', { expression: lateJs, returnByValue: true });
+    if (late?.result?.value !== undefined) console.log(JSON.stringify(late.result.value));
+  }
   const probe = await send('Runtime.evaluate', {
     expression:
       'JSON.stringify({state:window.__game&&window.__game.state,rooms:window.__game&&window.__game.roomsCleared,enemies:window.__game&&window.__game.enemies.length,fps:window.__fps,errors:window.__errors})',

@@ -214,7 +214,8 @@ export function pickMods(count: number, roomIndex: number, rand: () => number): 
 }
 
 const TIER: Record<string, number> = {
-  pipergun: 1, tica: 2, coach: 2, rpg9: 3, maxium: 3,
+  pipergun: 1, superShorty: 1,
+  tica: 2, coach: 2, rpg9: 3, maxium: 3, ksg: 3, tac44: 2, danWetworks: 3,
 };
 
 /** A gun worth finding in this room, given what the player already carries. */

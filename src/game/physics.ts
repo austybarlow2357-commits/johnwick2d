@@ -4,12 +4,13 @@ import { RNG, clamp } from '../core/math.js';
 /** Circle vs. axis-aligned box push-out. Returns the corrected position. */
 export function resolveCircleProps(
   x: number, y: number, r: number, props: Prop[], out: { x: number; y: number },
+  pad = 0,
 ): boolean {
   let hit = false;
   for (const p of props) {
     if (p.dead || !p.solid) continue;
-    const hw = p.w / 2 + r;
-    const hh = p.h / 2 + r;
+    const hw = p.w / 2 + r + pad;
+    const hh = p.h / 2 + r + pad;
     const dx = x - p.x;
     const dy = y - p.y;
     if (Math.abs(dx) >= hw || Math.abs(dy) >= hh) continue;
@@ -91,6 +92,19 @@ export function overlaps(a: Prop, b: Prop, pad = 26): boolean {
 export function overlapsAny(p: Prop, props: Prop[], pad = 26): boolean {
   for (const q of props) if (overlaps(p, q, pad)) return true;
   return false;
+}
+
+/** Circle-vs-rect, centre/extent coords. The mop and the wall get along. */
+export function circleRect(
+  cx: number, cy: number, r: number,
+  px: number, py: number, pw: number, ph: number,
+): boolean {
+  const dx = Math.abs(cx - px) - pw / 2;
+  const dy = Math.abs(cy - py) - ph / 2;
+  if (dx <= 0 && dy <= 0) return true;
+  const ox = Math.max(dx, 0);
+  const oy = Math.max(dy, 0);
+  return ox * ox + oy * oy <= r * r;
 }
 
 /** Keeps a spawn area around the player start clear. */

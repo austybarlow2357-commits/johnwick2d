@@ -131,43 +131,65 @@ export interface EnemyDef {
   tell: number;
   /** How far he can spot the player, before walls get a say. */
   seeRange: number;
+  /** Half-angle of the cone he actually looks down. */
+  fov: number;
   name: string;
 }
 
 export const ENEMIES: Record<EnemyKind, EnemyDef> = {
   rusher: {
     kind: 'rusher', hp: 34, speed: 205, r: 15, damage: 12, weapon: 'none',
-    preferred: 26, scoreVal: 60, fireCd: 0, tell: 0, seeRange: 420, name: 'RUSHER',
+    preferred: 26, scoreVal: 60, fireCd: 0, tell: 0, seeRange: 420, fov: 1.05, name: 'RUSHER',
   },
   flanker: {
     kind: 'flanker', hp: 40, speed: 185, r: 15, damage: 11, weapon: 'pistol',
-    preferred: 190, scoreVal: 80, fireCd: 1.5, tell: 0.34, seeRange: 560, name: 'FLANKER',
+    preferred: 190, scoreVal: 80, fireCd: 1.5, tell: 0.34, seeRange: 560, fov: 0.85, name: 'FLANKER',
   },
   gunner: {
     kind: 'gunner', hp: 46, speed: 130, r: 15, damage: 13, weapon: 'pistol',
-    preferred: 260, scoreVal: 90, fireCd: 1.7, tell: 0.45, seeRange: 560, name: 'GUNNER',
+    preferred: 260, scoreVal: 90, fireCd: 1.7, tell: 0.45, seeRange: 560, fov: 0.85, name: 'GUNNER',
   },
   shotgunner: {
     kind: 'shotgunner', hp: 74, speed: 155, r: 16, damage: 16, weapon: 'shotgun',
-    preferred: 200, scoreVal: 130, fireCd: 2.1, tell: 0.55, seeRange: 470, name: 'SHOTGUNNER',
+    preferred: 200, scoreVal: 130, fireCd: 2.1, tell: 0.55, seeRange: 470, fov: 0.95, name: 'SHOTGUNNER',
   },
   shield: {
     kind: 'shield', hp: 96, speed: 105, r: 18, damage: 15, weapon: 'pistol',
-    preferred: 150, scoreVal: 160, fireCd: 2.2, tell: 0.5, seeRange: 490, name: 'SHIELD',
+    preferred: 150, scoreVal: 160, fireCd: 2.2, tell: 0.5, seeRange: 490, fov: 0.9, name: 'SHIELD',
   },
   sniper: {
     kind: 'sniper', hp: 34, speed: 120, r: 15, damage: 22, weapon: 'rifle',
-    preferred: 460, scoreVal: 150, fireCd: 2.6, tell: 0.85, seeRange: 1000, name: 'SNIPER',
+    preferred: 460, scoreVal: 150, fireCd: 2.6, tell: 0.85, seeRange: 1000, fov: 0.5, name: 'SNIPER',
   },
   brute: {
     kind: 'brute', hp: 240, speed: 96, r: 22, damage: 26, weapon: 'none',
-    preferred: 40, scoreVal: 300, fireCd: 0, tell: 0, seeRange: 450, name: 'BRUTE',
+    preferred: 40, scoreVal: 300, fireCd: 0, tell: 0, seeRange: 450, fov: 1.1, name: 'BRUTE',
   },
   boss: {
     kind: 'boss', hp: 900, speed: 150, r: 24, damage: 22, weapon: 'shotgun',
-    preferred: 240, scoreVal: 1500, fireCd: 1.5, tell: 0.5, seeRange: 1600, name: 'THE CLEANER',
+    preferred: 240, scoreVal: 1500, fireCd: 1.5, tell: 0.5, seeRange: 1600, fov: 1.1, name: 'THE CLEANER',
+  },
+  kane: {
+    kind: 'kane', hp: 560, speed: 185, r: 17, damage: 26, weapon: 'none',
+    preferred: 150, scoreVal: 1700, fireCd: 1.4, tell: 0.42, seeRange: 1050, fov: 0.02, name: 'KANE',
+  },
+  winston: {
+    kind: 'winston', hp: 760, speed: 145, r: 18, damage: 20, weapon: 'pistol',
+    preferred: 280, scoreVal: 1900, fireCd: 1.6, tell: 0.5, seeRange: 1500, fov: 1.05, name: 'WINSTON',
   },
 };
+
+/**
+ * The bosses, in the order they take the floor. Every one of them fights
+ * differently: the Cleaner owns the room with a shotgun and a mop, Kane owns
+ * it with his ears and a sword, Winston owns it with gold pistols and a
+ * shower of coins.
+ */
+export const BOSS_CYCLE: { kind: EnemyKind; name: string; sub: string }[] = [
+  { kind: 'boss', name: 'THE CLEANER', sub: 'he does not miss twice' },
+  { kind: 'kane', name: 'KANE', sub: 'blind — but he hears everything' },
+  { kind: 'winston', name: 'WINSTON', sub: 'the manager signs your exit' },
+];
 
 /** Which enemies are allowed on a given room index (0 = first room). */
 export function enemyPoolFor(roomIndex: number): EnemyKind[] {
@@ -196,5 +218,7 @@ export function costOf(kind: EnemyKind): number {
     case 'sniper': return 2.6;
     case 'brute': return 5;
     case 'boss': return 20;
+    case 'kane': return 18;
+    case 'winston': return 18;
   }
 }

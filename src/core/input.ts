@@ -1,6 +1,6 @@
 /** Keyboard / mouse / gamepad → abstract actions. Touch gets a virtual stick. */
 
-export type Btn = 'fire' | 'melee' | 'dash' | 'reload' | 'swap' | 'focus' | 'pause' | 'mute' | 'pickup';
+export type Btn = 'fire' | 'melee' | 'dash' | 'reload' | 'swap' | 'focus' | 'pause' | 'mute' | 'pickup' | 'crouch';
 
 const KEYMAP: Record<Btn, string[]> = {
   fire: ['Mouse0'],
@@ -12,6 +12,7 @@ const KEYMAP: Record<Btn, string[]> = {
   pause: ['Escape', 'KeyP'],
   mute: ['KeyM'],
   pickup: ['KeyG'],
+  crouch: ['KeyC', 'ControlLeft'],
 };
 
 const MOVE_KEYS = new Set([
@@ -212,6 +213,7 @@ export class Input {
       case 'reload': return !!pad.x;
       case 'swap': return !!pad.y;
       case 'focus': return !!pad.b;
+      case 'crouch': return !!pad.lb;
       default: return false;
     }
   }
@@ -226,6 +228,7 @@ export class Input {
       case 'reload': return pad.xPressed;
       case 'swap': return pad.yPressed;
       case 'pickup': return pad.rbPressed;
+      case 'crouch': return pad.lbPressed;
       default: return false;
     }
   }
@@ -235,12 +238,17 @@ export class Input {
     return this.downEdge.size > 0;
   }
 
+  /** Every code pressed this frame — for the 3D job, which reads keys itself. */
+  codesPressed(): string[] {
+    return [...this.downEdge];
+  }
+
   private padState: {
     lx: number; ly: number; rt: number; lt: number;
-    a: boolean; b: boolean; x: boolean; y: boolean;
-    aPressed: boolean; xPressed: boolean; yPressed: boolean; bPressed: boolean; rbPressed: boolean;
+    a: boolean; b: boolean; x: boolean; y: boolean; lb: boolean;
+    aPressed: boolean; xPressed: boolean; yPressed: boolean; bPressed: boolean; rbPressed: boolean; lbPressed: boolean;
   } | null = null;
-  private padPrev = { a: false, x: false, y: false, b: false, rb: false };
+  private padPrev = { a: false, x: false, y: false, b: false, rb: false, lb: false };
 
   private pad() {
     const nav = navigator as Navigator & { getGamepads?: () => (Gamepad | null)[] };
@@ -256,19 +264,21 @@ export class Input {
     const y = !!p.buttons[3]?.pressed;
     const b = !!p.buttons[1]?.pressed;
     const rb = !!p.buttons[5]?.pressed;
+    const lb = !!p.buttons[4]?.pressed;
     this.padState = {
       lx: p.axes[0] ?? 0,
       ly: p.axes[1] ?? 0,
       rt: p.buttons[7]?.value ?? 0,
       lt: p.buttons[6]?.value ?? 0,
-      a, b, x, y,
+      a, b, x, y, lb,
       aPressed: a && !this.padPrev.a,
       xPressed: x && !this.padPrev.x,
       yPressed: y && !this.padPrev.y,
       bPressed: b && !this.padPrev.b,
       rbPressed: rb && !this.padPrev.rb,
+      lbPressed: lb && !this.padPrev.lb,
     };
-    this.padPrev = { a, x, y, b, rb };
+    this.padPrev = { a, x, y, b, rb, lb };
     return this.padState;
   }
 

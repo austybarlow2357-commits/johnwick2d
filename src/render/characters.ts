@@ -47,6 +47,8 @@ export interface HumanoidOpts {
   suppressed?: boolean;
   /** 0..1 — mid pistol whip; the gun arm swings across. */
   whip?: number;
+  /** 0..1 — crouched: a lower stance and a compressed frame. */
+  crouch?: number;
 }
 
 /** What the silhouette is, once you know who is wearing it. */
@@ -58,6 +60,10 @@ interface Build {
   coat: number;
   head: number;
   hair: 'wick' | 'crop' | 'bald' | 'slick';
+  /** A band across the eyes — Kane, who does not need them. */
+  blindfold?: boolean;
+  /** Wire-rim spectacles — the manager's. */
+  glasses?: boolean;
   beard: boolean;
   /** Sleeves end at the elbow and the forearm is bare. */
   rolled: boolean;
@@ -112,6 +118,16 @@ const BUILDS: Record<string, Build> = {
     shoulder: 1.3, depth: 0.96, coat: 0.72, head: 0.45,
     hair: 'slick', beard: true, rolled: false, earpiece: false,
     hat: 'fedora', bandolier: false, plate: false,
+  },
+  kane: {
+    shoulder: 1.26, depth: 0.92, coat: 0.34, head: 0.44,
+    hair: 'crop', beard: true, rolled: false, earpiece: false,
+    hat: 'none', bandolier: false, plate: false, blindfold: true,
+  },
+  winston: {
+    shoulder: 1.4, depth: 1.02, coat: 0.5, head: 0.45,
+    hair: 'slick', beard: false, rolled: false, earpiece: false,
+    hat: 'none', bandolier: false, plate: false, glasses: true,
   },
 };
 
@@ -320,12 +336,15 @@ export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
   const blood = clamp(o.blood, 0, 1);
   const reload = clamp(o.reload ?? 0, 0, 1);
   const whip = clamp(o.whip ?? 0, 0, 1);
+  const cr = clamp(o.crouch ?? 0, 0, 1);
   const hat = o.suit.hat === 'fedora' || o.suit.hat === 'cap' ? o.suit.hat : b.hat;
 
-  if (o.shadow !== false && dead < 0.6) drawShadow(ctx, o.x, o.y, r * (1 + b.coat * 0.2), 0.36 * (1 - dead));
+  if (o.shadow !== false && dead < 0.6) drawShadow(ctx, o.x, o.y, r * (1 + b.coat * 0.2) * (1 + cr * 0.1), 0.36 * (1 - dead));
 
   ctx.save();
   ctx.translate(o.x, o.y);
+  // Crouched: squashed low and wide, a little lower to the ground.
+  if (cr > 0) ctx.scale(1 + cr * 0.1, 1 - cr * 0.18);
   if (dead > 0) {
     // He does not spin. He folds over along the line the bullet travelled:
     // shot from the front he lands on his back, shot from behind he lands on
@@ -736,7 +755,51 @@ export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
   ctx.fillStyle = 'rgba(120,74,52,0.4)';
   blob(ctx, hr * 0.9, 0, hr * 0.16, hr * 0.12, 0);
 
+  // A blindfold is a band across the front of the head.
+  if (b.blindfold) {
+    ctx.fillStyle = '#191a22';
+    ctx.fillRect(hr * 0.14, -hr * 1.02, hr * 0.66, hr * 2.04);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(hr * 0.14, -hr * 1.02, hr * 0.66, hr * 0.3);
+  }
+
+  // Spectacles: two lenses on the face strip, arms back to the ears.
+  if (b.glasses) {
+    ctx.strokeStyle = '#c9a24a';
+    ctx.lineWidth = hr * 0.09;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(hr * 0.56, side * hr * 0.4, hr * 0.27, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(190,214,235,0.28)';
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(hr * 0.56 + side * 0 + hr * 0.27 * 0.2, side * hr * 0.5);
+      ctx.lineTo(-hr * 0.1, side * hr * 0.9);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(hr * 0.56, -hr * 0.14);
+    ctx.lineTo(hr * 0.56, hr * 0.14);
+    ctx.stroke();
+  }
+
   ctx.restore(); // skull clip
+
+  // The blindfold knot and its tails, trailing off the back of the skull —
+  // outside the clip, so they can hang past the hairline.
+  if (b.blindfold) {
+    ctx.fillStyle = '#191a22';
+    blob(ctx, -hr * 0.94, 0, hr * 0.2, hr * 0.16, 0);
+    ctx.strokeStyle = '#191a22';
+    ctx.lineWidth = hr * 0.14;
+    ctx.beginPath();
+    ctx.moveTo(-hr * 0.98, -hr * 0.06);
+    ctx.quadraticCurveTo(-hr * 1.3, -hr * 0.3, -hr * 1.42, -hr * 0.52);
+    ctx.moveTo(-hr * 0.98, hr * 0.06);
+    ctx.quadraticCurveTo(-hr * 1.26, hr * 0.34, -hr * 1.34, hr * 0.6);
+    ctx.stroke();
+  }
 
   // outline
   skull();

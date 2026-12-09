@@ -1,7 +1,7 @@
 import type {
   Bullet, Enemy, EnemyKind, Pickup, PlayerState, Prop, Room, Suit,
 } from './types.js';
-import { TAU, angleTo, approachAngle, clamp, damp, dampAngle, dist2, formatSeed, hashString } from '../core/math.js';
+import { TAU, angleTo, angDiff, approachAngle, clamp, damp, dampAngle, dist2, formatSeed, hashString } from '../core/math.js';
 import { Camera } from '../core/camera.js';
 import { Input } from '../core/input.js';
 import { Audio } from '../core/audio.js';
@@ -9,7 +9,7 @@ import { DecalLayer } from '../render/decals.js';
 import { Lighting, glow } from '../render/lighting.js';
 import { drawProp, propShadow, roundRect, themedDoor } from '../render/props.js';
 import { drawCorgi, drawCorpse, drawHumanoid, drawShadow } from '../render/characters.js';
-import { ENEMIES, JOHN } from '../data/palette.js';
+import { ENEMIES, JOHN, BOSS_CYCLE } from '../data/palette.js';
 import { STARTER_WEAPON, WEAPONS, WEAPON_POOL, makeWeapon } from './weapons.js';
 import {
   attachmentById, attachmentTag, dropGunFor, gearById, gearFor,
@@ -17,9 +17,10 @@ import {
 } from './loot.js';
 import { generateRoom } from './roomgen.js';
 import { FX } from './fx.js';
-import { clampToRoom, propAt, rayHitProp, resolveCircleProps } from './physics.js';
+import { SnipeJob } from './snipe.js';
+import { clampToRoom, circleRect, propAt, rayHitProp, resolveCircleProps } from './physics.js';
 
-export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
+export type GameState = 'title' | 'playing' | 'paused' | 'gameover' | 'snipe';
 
 interface Glow {
   x: number;
@@ -49,6 +50,13 @@ const DIFFS = [
   { id: 'excommunicado', name: 'EXCOMMUNICADO', hp: 1.28, dmg: 1.3, budget: 1.25 },
 ];
 
+/** Each boss wears his own suit. */
+const BOSS_SUITS: Record<string, Suit> = {
+  boss: { jacket: '#0f1015', shirt: '#f4f5f8', tie: '#c9a24a', hair: '#14131a', skin: '#d2a071', accent: '#e8b54a', hat: 'fedora' },
+  kane: { jacket: '#1a1c23', shirt: '#e8e9ee', tie: '#3a3f4d', hair: '#2a2622', skin: '#c99a6c', accent: '#dfe6f2', hat: 'none' },
+  winston: { jacket: '#23262e', shirt: '#f2f3f7', tie: '#c9a24a', hair: '#8f9299', skin: '#d2a071', accent: '#e8b54a', hat: 'none' },
+};
+
 function segCircle(
   x0: number, y0: number, x1: number, y1: number, cx: number, cy: number, r: number,
 ): boolean {
@@ -77,6 +85,10 @@ export class Game {
   decals: DecalLayer | null = null;
 
   state: GameState = 'title';
+  /** The 3D tower job, when it is running. */
+  snipe: SnipeJob | null = null;
+  /** Title menu: 0 = the run, 1 = the job. */
+  menuIndex = 0;
 
   // --- run ------------------------------------------------------------------
   seed = 1;
@@ -101,6 +113,8 @@ export class Game {
    * suppressor fitted. Enemies turn and re-fire more slowly while it is down.
    */
   playerNoise = 1;
+  moveNoise = 0;
+  /** How loud the player currently is, for the ears: 0 crouched or still, 1 walking. */
   hasDaisy = false;
   daisy = { x: 0, y: 0, face: 0, barkCd: 6, t: 0 };
 
@@ -156,6 +170,7 @@ export class Game {
       this.audio.startMusic();
       this.banner = { title: 'ROOM 1', sub: this.room.name, t: 2.2, max: 2.2 };
     }
+    if (params.get('mode') === 'snipe') this.startSnipe();
 
     canvas.addEventListener('pointerdown', () => {
       this.audio.resume();
@@ -186,6 +201,8 @@ export class Game {
       focus: 3, focusActive: false,
       invulnTell: 0, walkPhase: 0, muzzle: 0,
       meleeHit: false,
+      crouch: false, crouchT: 0, moveNoise: 0,
+      launchedT: 0, launchedDirX: 1, launchedDirY: 0, launchedHit: false,
     };
   }
 
@@ -303,6 +320,7 @@ export class Game {
       case 'playing': this.updatePlaying(dt); break;
       case 'paused': this.updatePaused(dt); break;
       case 'gameover': this.updateGameOver(dt); break;
+      case 'snipe': this.updateSnipe(dt); break;
     }
 
     this.draw();
@@ -318,14 +336,59 @@ export class Game {
     if (this.input.wasPressed('Digit1')) this.diffIndex = 0;
     if (this.input.wasPressed('Digit2')) this.diffIndex = 1;
     if (this.input.wasPressed('Digit3')) this.diffIndex = 2;
-    const digitsOnly =
-      this.input.wasPressed('Digit1') || this.input.wasPressed('Digit2') || this.input.wasPressed('Digit3');
-    if (!digitsOnly && (this.input.anyPressed() || this.input.btn('fire'))) {
-      this.state = 'playing';
-      this.audio.resume();
-      this.audio.startMusic();
+    const nav =
+      this.input.wasPressed('ArrowUp') || this.input.wasPressed('ArrowDown') ||
+      this.input.wasPressed('KeyW') || this.input.wasPressed('KeyS') ||
+      this.input.wasPressed('Tab');
+    if (nav) {
+      this.menuIndex = this.menuIndex === 0 ? 1 : 0;
       this.audio.ui();
-      this.banner = { title: `ROOM 1`, sub: this.room.name, t: 2.2, max: 2.2 };
+    }
+    const quiet =
+      nav ||
+      this.input.wasPressed('Digit1') || this.input.wasPressed('Digit2') || this.input.wasPressed('Digit3') ||
+      this.input.wasPressed('KeyM') || this.input.wasPressed('KeyJ');
+    if (!quiet && (this.input.wasPressed('Enter') || this.input.anyPressed() || this.input.btn('fire'))) {
+      if (this.menuIndex === 1 || this.input.wasPressed('KeyJ')) {
+        this.startSnipe();
+      } else {
+        this.state = 'playing';
+        this.audio.resume();
+        this.audio.startMusic();
+        this.audio.ui();
+        this.banner = { title: `ROOM 1`, sub: this.room.name, t: 2.2, max: 2.2 };
+      }
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // THE JOB — the 3D tower
+  // --------------------------------------------------------------------------
+
+  startSnipe() {
+    this.snipe = new SnipeJob((Math.random() * 1e9) >>> 0, this.input, this.audio);
+    this.state = 'snipe';
+    this.audio.resume();
+    if (!this.audio.muted) this.audio.started = true;
+    this.audio.startMusic();
+    this.audio.setIntensity(0.5);
+    this.audio.ui();
+  }
+
+  private updateSnipe(dt: number) {
+    const s = this.snipe;
+    if (!s) {
+      this.state = 'title';
+      return;
+    }
+    const res = s.update(dt);
+    if (res === 'title') {
+      this.snipe = null;
+      this.state = 'title';
+      this.menuIndex = 1;
+      this.audio.setIntensity(0.3);
+    } else if (res === 'retry') {
+      this.snipe = new SnipeJob((Math.random() * 1e9) >>> 0, this.input, this.audio);
     }
   }
 
@@ -557,6 +620,25 @@ export class Game {
     const p = this.player;
     const r = this.room;
 
+    // --- the mop: he put you in the air, and a wall is coming ---
+    if (p.launchedT > 0) {
+      p.launchedT -= dt;
+      p.walkPhase += dt * 9;
+      p.x += p.launchedDirX * 640 * dt;
+      p.y += p.launchedDirY * 640 * dt;
+      this.fx.smoke(p.x, p.y, 3, 'rgba(232,181,74,0.7)', -34);
+      const cl = clampToRoom(p.x, p.y, p.r, r.w, r.h, 30);
+      p.x = cl.x;
+      p.y = cl.y;
+      if (this.wallAhead(p.launchedDirX, p.launchedDirY) || p.launchedT <= 0) this.landFromLaunch();
+      p.focusActive = false;
+      this.updateBullets(dt);
+      this.updateEnemies(dt);
+      this.updatePickups(dt);
+      this.fx.update(dt);
+      return;
+    }
+
     // Aim: mouse in world space (or touch aim).
     const world = this.camera.screenToWorld(this.input.px, this.input.py);
     if (this.input.usingTouch && this.input.touchAimX !== 0) {
@@ -571,6 +653,15 @@ export class Game {
 
     const move = this.input.moveAxis();
     const moving = Math.hypot(move.x, move.y) > 0.05;
+
+    // --- crouch: slow, low, and almost inaudible ---
+    if (this.input.btnPressed('crouch') && p.dashT <= 0) {
+      p.crouch = !p.crouch;
+      p.crouchT = 0;
+      this.audio.ui();
+    }
+    p.crouchT += dt;
+    const crouching = p.crouch && p.dashT <= 0;
 
     // Focus / bullet time.
     const wantFocus = this.input.btn('focus');
@@ -602,8 +693,8 @@ export class Game {
       this.fx.ring(p.x, p.y, 26, 'rgba(240,230,200,0.8)', 0.25);
     }
 
-    // Movement.
-    const speed = p.speed * this.mods.speed * (p.reloadT > 0 ? 0.94 : 1);
+    // Movement. Crouching is half speed and half a footprint.
+    const speed = p.speed * this.mods.speed * (p.reloadT > 0 ? 0.94 : 1) * (crouching ? 0.52 : 1);
     if (p.dashT <= 0) {
       const tx = move.x * speed;
       const ty = move.y * speed;
@@ -620,11 +711,14 @@ export class Game {
     p.y = clamped.y;
 
     if (moving && p.dashT <= 0) {
-      p.walkPhase += dt * 14;
+      p.walkPhase += dt * (crouching ? 8 : 14);
       p.face = dampAngle(p.face, Math.atan2(move.y, move.x), 14, dt);
     } else {
       p.face = dampAngle(p.face, p.aim, 16, dt);
     }
+
+    // How loud is he, for the ears of the room. Crouched: nobody.
+    p.moveNoise = crouching || !moving ? 0 : 1;
 
     // Timers.
     if (p.fireCd > 0) p.fireCd -= dt;
@@ -681,6 +775,63 @@ export class Game {
     }
   }
 
+  /**
+   * Somebody fired. Every ear in the room turns toward it — and the ones who
+   * were already unsure come to check it out.
+   */
+  private makeNoise(x: number, y: number, loud: number) {
+    this.fx.ring(x, y, 30 + loud * 26, 'rgba(215,220,232,0.8)', 0.3);
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.x - x, e.y - y);
+      const reach = this.noiseReach(e) * (loud > 0.8 ? 1.15 : 1);
+      if (d > reach) continue;
+      e.lastSeenX = x + (Math.random() - 0.5) * 30;
+      e.lastSeenY = y + (Math.random() - 0.5) * 30;
+      if (e.kind === 'kane' && e.stun <= 0) {
+        // He heard it. He knows where you are.
+        e.lastSeenX = x;
+        e.lastSeenY = y;
+        if (e.state !== 'telegraph') e.state = 'seek';
+      } else if ((e.state === 'patrol' || e.state === 'search' || d > 360) && e.stun <= 0) {
+        e.state = 'search';
+        e.searchT = Math.max(e.searchT, 2.2);
+        e.scanT = 0;
+      }
+    }
+  }
+
+  /**
+   * The noise floor for one enemy. A crouched player whispers: only a pair
+   * of ears built for it — Kane's — picks that up, and only up close.
+   */
+  private noiseReach(e: Enemy): number {
+    if (this.player.crouch) return e.kind === 'kane' ? 270 : 0;
+    return e.seeRange * 0.9 * Math.max(0.4, this.playerNoise);
+  }
+
+  /** How far footsteps carry. Crouched: nobody. Kane: a long way. */
+  private footReach(e: Enemy): number {
+    if (this.player.crouch) return e.kind === 'kane' ? 270 : 0;
+    return e.kind === 'kane' ? 520 : 340;
+  }
+
+  /**
+   * Kane: he has no eyes to follow, so his aim goes where the last sound was.
+   */
+  private soundDir(e: Enemy): number | null {
+    if (e.kind !== 'kane') return null;
+    if (e.state === 'seek' || e.state === 'search' || e.state === 'patrol') {
+      return angleTo(e.x, e.y, e.lastSeenX, e.lastSeenY);
+    }
+    const d = dist2(e.x, e.y, this.player.x, this.player.y);
+    return d < this.noiseReach(e) * this.noiseReach(e) ? angleTo(e.x, e.y, this.player.x, this.player.y) : null;
+  }
+
+  private updateEnemies(dt: number) {
+    for (const e of this.enemies) this.updateEnemy(e, dt);
+  }
+
   private startReload() {
     const p = this.player;
     const ws = p.weapons[p.slot];
@@ -699,7 +850,10 @@ export class Game {
     p.firing = 1;
     p.recoil = st.recoil;
     p.muzzle = 0.08;
+    // How loud is this shot? Suppressed guns whisper.
+    const sup = ws.mods.some((m) => attachmentById(m)?.id === 'supp');
     this.playerNoise = st.noise;
+    this.makeNoise(p.x, p.y, st.noise * (sup ? 0.55 : 1));
 
     const spread = st.spread * (p.dashT > 0 ? 1.6 : 1);
     const muzzleX = p.x + Math.cos(p.aim) * (p.r * 1.9);
@@ -788,14 +942,12 @@ export class Game {
     e.face = face;
   }
 
-  private spawnEnemy(kind: EnemyKind, x: number, y: number) {
+  private spawnEnemy(kind: EnemyKind, x: number, y: number, door?: { x: number; y: number }) {
     const def = ENEMIES[kind];
     const d = DIFFS[this.diffIndex];
     const scale = 1 + this.roomIndex * 0.045;
-    const isBoss = kind === 'boss';
-    const suit: Suit = isBoss
-      ? { jacket: '#0f1015', shirt: '#f4f5f8', tie: '#c9a24a', hair: '#14131a', skin: '#d2a071', accent: '#e8b54a', hat: 'fedora' }
-      : this.room.biome.suits[(this.nextId + kind.length) % this.room.biome.suits.length];
+    const isBoss = kind === 'boss' || kind === 'kane' || kind === 'winston';
+    const suit = BOSS_SUITS[kind] ?? this.room.biome.suits[(this.nextId + kind.length) % this.room.biome.suits.length];
 
     const e: Enemy = {
       id: this.nextId++,
@@ -829,6 +981,13 @@ export class Game {
       bossPhase: 0,
       fallDir: 0,
       seeRange: def.seeRange,
+      fov: def.fov,
+      entryX: x,
+      entryY: y,
+      auxT: 0,
+      auxCd: kind === 'boss' ? 3.2 : 2,
+      launchedCd: 0,
+      hearCd: 0,
       lastSeenX: x,
       lastSeenY: y,
       loseT: 0,
@@ -839,17 +998,29 @@ export class Game {
       scanT: Math.random() * 6,
       spotT: 0,
     };
-    // If he can already see you, he comes. If not, he starts looking.
-    const sees = Math.hypot(this.player.x - x, this.player.y - y) < def.seeRange
-      && this.hasLOS(e, this.player.x, this.player.y);
-    e.state = sees ? 'seek' : 'patrol';
-    if (!sees) this.pickWaypoint(e);
+    // He comes in through the door: walk in first, then make himself known.
+    if (door) {
+      e.entryX = door.x;
+      e.entryY = door.y;
+      e.x = door.x - (door.x - x) * 0.08;
+      e.y = door.y - (door.y - y) * 0.08;
+      e.state = 'enter';
+      e.aim = angleTo(e.x, e.y, x, y);
+      e.face = e.aim;
+    } else {
+      // If he can already see you, he comes. If not, he starts looking.
+      const sees = Math.hypot(this.player.x - x, this.player.y - y) < def.seeRange
+        && this.hasLOS(e, this.player.x, this.player.y);
+      e.state = sees ? 'seek' : 'patrol';
+      if (!sees) this.pickWaypoint(e);
+    }
     this.enemies.push(e);
     this.fx.ring(x, y, 30, 'rgba(255,120,120,0.8)', 0.4);
     if (isBoss) {
+      const info = BOSS_CYCLE.find((b) => b.kind === kind) ?? { name: 'THE CLEANER', sub: '' };
       this.audio.boss();
       this.camera.addShake(12);
-      this.banner = { title: 'THE CLEANER', sub: 'he does not miss twice', t: 2.6, max: 2.6 };
+      this.banner = { title: info.name, sub: info.sub, t: 2.6, max: 2.6 };
     }
   }
 
@@ -861,7 +1032,7 @@ export class Game {
       const s = pending[i];
       s.t -= dt;
       if (s.t <= 0) {
-        this.spawnEnemy(s.kind, s.x, s.y);
+        this.spawnEnemy(s.kind, s.x, s.y, { x: s.dx, y: s.dy });
         pending.splice(i, 1);
       }
     }
@@ -877,7 +1048,7 @@ export class Game {
       r.waveTimer -= dt;
       if (r.waveTimer <= 0) {
         const w = r.waves[r.waveIndex];
-        for (const s of w.spawns) pending.push({ kind: s.kind, x: s.x, y: s.y, t: 0.55 });
+        for (const s of w.spawns) pending.push({ kind: s.kind, x: s.x, y: s.y, dx: s.dx, dy: s.dy, t: 0.55 });
         r.wavesSpawned++;
       }
     }
@@ -901,6 +1072,7 @@ export class Game {
     if (e.hitFlash > 0) e.hitFlash -= dt * 5;
     if (e.contactCd > 0) e.contactCd -= dt;
     if (e.barkCd > 0) e.barkCd -= dt;
+    if (e.hearCd > 0) e.hearCd -= dt;
 
     // Knockback impulse.
     if (Math.abs(e.knockX) > 1 || Math.abs(e.knockY) > 1) {
@@ -921,12 +1093,36 @@ export class Game {
       return;
     }
 
+    // --- coming in through the door ---
+    if (e.state === 'enter') {
+      const a = angleTo(e.x, e.y, e.entryX, e.entryY);
+      e.face = dampAngle(e.face, a, 8, dt);
+      e.aim = dampAngle(e.aim, a, 8, dt);
+      const sp = e.speed * 0.9;
+      e.vx = damp(e.vx, Math.cos(a) * sp, 10, dt);
+      e.vy = damp(e.vy, Math.sin(a) * sp, 10, dt);
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+      const ce = clampToRoom(e.x, e.y, e.r, r.w, r.h, 30);
+      e.x = ce.x;
+      e.y = ce.y;
+      if (dist2(e.x, e.y, e.entryX, e.entryY) < 70 * 70) {
+        e.state = this.canSee(e) ? 'seek' : 'patrol';
+        e.lastSeenX = p.x;
+        e.lastSeenY = p.y;
+        if (e.state === 'patrol') this.pickWaypoint(e);
+        else this.fx.text(e.x, e.y - e.r * 2.8, '!', '#ffd36a', 19);
+        e.wpT = 0.5 + Math.random() * 2;
+      }
+      return;
+    }
+
     const dToP = Math.hypot(p.x - e.x, p.y - e.y);
     const toP = angleTo(e.x, e.y, p.x, p.y);
 
-    // Sight has a range, and walls get a say. What he last saw you at is where
-    // he goes looking when you slip behind cover or out of distance.
-    const sees = dToP < e.seeRange && this.hasLOS(e, p.x, p.y);
+    // Sight has a range, walls get a say, and his vision is a cone — what
+    // happens behind him does not count. Kane has no eyes at all; he hears.
+    const sees = this.canSee(e);
     if (sees) {
       if (e.state !== 'seek' && e.state !== 'telegraph') {
         this.fx.text(e.x, e.y - e.r * 2.8, '!', '#ffd36a', 19);
@@ -936,11 +1132,80 @@ export class Game {
       e.lastSeenY = p.y;
       e.loseT = 0;
     }
+    // Footsteps. Crouched, you are furniture. Walking, the room hears you —
+    // and Kane, who has never needed eyes, hears you from further than anyone.
+    // A footstep is a clue, not a leash: everyone else goes to look at where
+    // it was, looks around, and carries on. Only Kane tracks sound live.
+    if (!sees && p.moveNoise > 0 && dToP < this.footReach(e)) {
+      if (e.kind === 'kane') {
+        e.lastSeenX = p.x;
+        e.lastSeenY = p.y;
+        if (e.state === 'patrol' || e.state === 'search') e.state = 'seek';
+      } else if (e.state === 'patrol' && e.hearCd <= 0) {
+        e.hearCd = 4;
+        e.lastSeenX = p.x + (Math.random() - 0.5) * 110;
+        e.lastSeenY = p.y + (Math.random() - 0.5) * 110;
+        e.state = 'search';
+        e.searchT = 3;
+        e.scanT = 0;
+        this.fx.text(e.x, e.y - e.r * 2.8, '?', '#9aa0ad', 17);
+      }
+    }
     if (e.spotT > 0) e.spotT -= dt;
 
     if (e.state === 'seek' || e.state === 'telegraph') {
-      e.aim = approachAngle(e.aim, toP, 5 * (0.7 + this.playerNoise * 0.3) * dt);
-      e.face = dampAngle(e.face, toP, 7, dt);
+      // Kane aims by sound, not by sight. Everyone else aims at you.
+      const aimAt = this.soundDir(e) ?? toP;
+      e.aim = approachAngle(e.aim, aimAt, 5 * (0.7 + this.playerNoise * 0.3) * dt);
+      e.face = dampAngle(e.face, aimAt, 7, dt);
+    }
+
+    // --- boss set-piece timers: every one of them runs on his own clock ---
+    e.auxCd -= dt;
+    if (e.auxT > 0) e.auxT -= dt;
+    let noMove = false;
+    // Kane runs his sword work while he is tracking a sound, not just while
+    // he has eyes on you — he has none.
+    if (e.isBoss && (e.state === 'seek' || (e.kind === 'kane' && e.state === 'search'))) {
+      if (e.kind === 'boss' && e.auxCd <= 0) {
+        // The mop. One swing, down the line you are standing, and you are gone.
+        if (e.aim === toP || dToP < 520) {
+          e.auxT = 0.62;
+          e.auxCd = 6.5 + Math.random() * 2.5;
+          e.launchedCd = 1;
+          noMove = true;
+          this.audio.bark();
+          this.fx.ring(e.x, e.y, 70, 'rgba(232,181,74,0.9)', 0.4);
+        }      } else if (e.kind === 'kane') {
+        // The sword: thrown at range, hurled home when you close in.
+        const sa = this.soundDir(e) ?? toP;
+        if (dToP > 260 && e.auxCd <= 0) {
+          this.throwSword(e, sa, false);
+          e.auxCd = 3.6;
+          noMove = true;
+        } else if (dToP < 200 && e.auxCd <= 0) {
+          this.throwSword(e, sa, true);
+          e.auxCd = 3.2;
+        }
+      } else if (e.kind === 'winston' && e.auxCd <= 0) {
+        // The manager throws his weight around: a fan of gold, and coins rain.
+        if (dToP < 620) {
+          for (let i = 0; i < 3; i++) {
+            const a = toP + (i - 1) * 0.17 + (Math.random() - 0.5) * 0.05;
+            this.bullets.push({
+              x: e.x + Math.cos(a) * e.r * 1.8, y: e.y + Math.sin(a) * e.r * 1.8,
+              vx: Math.cos(a) * 620, vy: Math.sin(a) * 620,
+              r: 4, dmg: 16, life: 1.2, from: 'enemy', pierce: 0,
+              kind: 'coin', hitIds: [], trail: 0,
+            });
+          }
+          e.auxCd = 5.2;
+          e.cd = Math.max(e.cd, 0.6);
+          this.audio.shot('rifle', false);
+          this.fx.sparks(e.x, e.y, toP, 8, '#e8b54a', 1.4);
+          noMove = true;
+        }
+      }
     }
 
     // Desired movement.
@@ -978,6 +1243,17 @@ export class Game {
           mvx = Math.cos(toP) * 0.9;
           mvy = Math.sin(toP) * 0.9;
         }
+      } else if (e.kind === 'kane') {
+        // He does not keep his distance. He comes in close, and he is fast.
+        mvx = Math.cos(toP);
+        mvy = Math.sin(toP);
+      } else if (e.kind === 'winston') {
+        // The manager stays back, behind his gold.
+        const radial = dToP > want * 1.25 ? 1 : dToP < want * 0.7 ? -1 : 0;
+        const tang = e.strafe;
+        if (Math.random() < dt * 0.4) e.strafe *= -1;
+        mvx = Math.cos(toP) * radial + Math.cos(toP + Math.PI / 2) * tang * 0.8;
+        mvy = Math.sin(toP) * radial + Math.sin(toP + Math.PI / 2) * tang * 0.8;
       } else {
         // Ranged: keep distance and strafe.
         const radial = dToP > want * 1.25 ? 1 : dToP < want * 0.7 ? -1 : 0;
@@ -1004,8 +1280,14 @@ export class Game {
         mvy /= m;
       }
 
-      // Start an attack when in range with line of sight.
-      if (e.weapon !== 'none' && e.cd <= 0 && dToP < want * 1.9 && dToP > want * 0.45 && this.hasLOS(e, p.x, p.y)) {
+      // Start an attack when in range with line of sight. Kane attacks by
+      // ear alone — no sight needed, just a sound and the reach of his arm.
+      const soundAim = this.soundDir(e);
+      const canAttack =
+        e.weapon !== 'none'
+          ? e.cd <= 0 && dToP < want * 1.9 && dToP > want * 0.45 && this.hasLOS(e, p.x, p.y)
+          : soundAim !== null && dToP < e.preferred * 1.6;
+      if (canAttack) {
         e.state = 'telegraph';
         e.t = def.tell;
         mvx = 0;
@@ -1013,7 +1295,9 @@ export class Game {
       }
 
       // Lost you? Give it half a beat, then go and look where you were.
-      if (!sees) {
+      // Unless you are Kane, and you are still making noise: he has not lost you.
+      const stillHeard = e.kind === 'kane' && p.moveNoise > 0 && dToP < this.footReach(e);
+      if (!sees && !stillHeard) {
         e.loseT += dt;
         if (e.loseT > 0.55) {
           e.state = 'search';
@@ -1047,7 +1331,9 @@ export class Game {
       } else {
         e.searchT -= dt;
         e.scanT += dt;
-        const look = e.face + Math.sin(e.scanT * 2.8) * 1.15;
+        // Standing at the sound with nothing there: look around. All the way
+        // around — behind him, too.
+        const look = e.face + Math.sin(e.scanT * 1.7) * 2.2;
         e.aim = approachAngle(e.aim, look, 5 * dt);
         e.face = dampAngle(e.face, look, 4.5, dt);
         if (e.searchT <= 0) {
@@ -1062,6 +1348,10 @@ export class Game {
       mvx /= mm;
       mvy /= mm;
     }
+    if (noMove) {
+      mvx = 0;
+      mvy = 0;
+    }
 
     const sp = e.speed * (e.state === 'telegraph' ? 0.25 : 1);
     e.vx = damp(e.vx, mvx * sp, 10, dt);
@@ -1075,6 +1365,28 @@ export class Game {
     e.x = c.x;
     e.y = c.y;
 
+    // The mop swing lands: you go, down the line he aimed it.
+    if (e.isBoss && e.kind === 'boss' && e.auxT > 0 && e.launchedCd > 0) {
+      e.launchedCd -= dt;
+      if (!p.launchedT) {
+        p.launchedDirX = Math.cos(e.aim);
+        p.launchedDirY = Math.sin(e.aim);
+        p.launchedT = 1.4;
+        p.launchedHit = false;
+        p.crouch = false;
+        p.vx = 0;
+        p.vy = 0;
+        this.camera.addShake(8);
+        this.audio.mop();
+        this.fx.text(e.x, e.y - e.r * 3, 'MOP!', '#e8b54a', 20);
+      }
+      if (p.launchedT > 0) {
+        const perp = Math.abs(-Math.sin(e.aim) * (p.x - e.x) + Math.cos(e.aim) * (p.y - e.y));
+        const along = Math.cos(e.aim) * (p.x - e.x) + Math.sin(e.aim) * (p.y - e.y);
+        if (perp < e.r + p.r + 20 && along > 0) p.launchedHit = true;
+      }
+    }
+
     // Contact damage.
     const touch = e.r + p.r + 2;
     if (dToP < touch && e.contactCd <= 0 && p.iFrames <= 0 && p.dashT <= 0) {
@@ -1085,6 +1397,15 @@ export class Game {
     }
   }
 
+  /** Vision cone, range, and walls. Kane sees nothing at all — hence canSee. */
+  private canSee(e: Enemy): boolean {
+    const p = this.player;
+    const d = Math.hypot(p.x - e.x, p.y - e.y);
+    if (d > e.seeRange) return false;
+    if (!this.hasLOS(e, p.x, p.y)) return false;
+    if (d < 72) return true;
+    return Math.abs(angDiff(e.face, angleTo(e.x, e.y, p.x, p.y))) < e.fov;
+  }
   private hasLOS(e: Enemy, tx: number, ty: number): boolean {
     const a = angleTo(e.x, e.y, tx, ty);
     const d = Math.hypot(tx - e.x, ty - e.y);
@@ -1146,12 +1467,46 @@ export class Game {
         }
         break;
       }
+      case 'kane': {
+        // The jab. A long, fast lunge of steel — block it with your knees.
+        const dmg = e.damage * 0.85;
+        mk(a0, 980, dmg, 'sword', 6.5, 0.34);
+        mk(a0 + 0.05, 760, dmg * 0.7, 'sword', 5.5, 0.42);
+        mk(a0 - 0.05, 760, dmg * 0.7, 'sword', 5.5, 0.42);
+        this.audio.melee();
+        this.fx.sparks(e.x + Math.cos(a0) * e.r * 1.8, e.y + Math.sin(a0) * e.r * 1.8, a0, 8, '#dfe6f2');
+        break;
+      }
+      case 'winston': {
+        // The manager's gold. It hurts more than it looks.
+        mk(a0, 940, e.damage, 'coin', 4.2, 0.85);
+        this.audio.shot('pistol');
+        this.fx.sparks(e.x + Math.cos(a0) * e.r * 1.8, e.y + Math.sin(a0) * e.r * 1.8, a0, 5, '#e8b54a');
+        break;
+      }
       default:
         mk(a0 + (Math.random() - 0.5) * 0.08, 900, e.damage, 'enemy', 3, 0.85);
         this.audio.shot('enemy');
     }
     this.fx.muzzle(e.x + Math.cos(a0) * e.r * 1.9, e.y + Math.sin(a0) * e.r * 1.9, 18, '#ffd9a0');
     this.glows.push({ x: e.x, y: e.y, r: 90, color: '#ffcf90', a: 0.35 });
+  }
+
+  /**
+   * Kane's sword: thrown, or hurled home. Either way it is going to pass
+   * through whatever it meets on the way.
+   */
+  private throwSword(e: Enemy, a: number, back: boolean) {
+    const speed = back ? 820 : 940;
+    this.bullets.push({
+      x: e.x + Math.cos(a) * e.r * 1.6, y: e.y + Math.sin(a) * e.r * 1.6,
+      vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
+      r: 5.5, dmg: e.damage * (back ? 0.9 : 0.75), life: back ? 0.62 : 0.8,
+      from: 'enemy', pierce: 99, kind: 'sword',
+      hitIds: [], trail: 0, ret: back, homeId: e.id, spin: 0,
+    });
+    this.audio.melee();
+    this.fx.ring(e.x, e.y, 30, 'rgba(223,230,242,0.9)', 0.22);
   }
 
   private damageEnemy(e: Enemy, dmg: number, dir: number, melee = false) {
@@ -1170,6 +1525,16 @@ export class Game {
     }
     e.hp -= d;
     e.hitFlash = 1;
+    // Somebody is shooting: even the ones who never saw you turn around.
+    e.spotT = 2.2;
+    e.loseT = 0;
+    if (e.state === 'patrol') {
+      e.state = 'seek';
+      e.face = dir;
+      e.aim = dir;
+    } else if (e.state === 'search' && e.searchT > 1.2) {
+      e.state = 'seek';
+    }
     if (!melee) {
       const kb = e.kind === 'brute' || e.isBoss ? 40 : 130;
       e.knockX += Math.cos(dir) * kb;
@@ -1436,6 +1801,25 @@ export class Game {
       const b = this.bullets[i];
       const px = b.x;
       const py = b.y;
+
+      // The sword coming home bends back toward the hand that threw it.
+      if (b.ret && b.homeId !== undefined) {
+        const home = this.enemies.find((o) => o.id === b.homeId && o.alive);
+        if (home) {
+          const a = angleTo(b.x, b.y, home.x, home.y);
+          const sp = Math.hypot(b.vx, b.vy) || 820;
+          b.vx = Math.cos(a) * sp;
+          b.vy = Math.sin(a) * sp;
+          b.spin = (b.spin ?? 0) + dt * 22;
+          if (dist2(b.x, b.y, home.x, home.y) < (home.r + 14) * (home.r + 14)) {
+            this.bullets.splice(i, 1);
+            continue;
+          }
+        } else {
+          b.ret = false;
+        }
+      }
+
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.life -= dt;
@@ -1445,14 +1829,16 @@ export class Game {
       let dead = b.life <= 0;
 
       if (!dead) {
-        // Props.
-        const hit = rayHitProp(px, py, dx / (Math.hypot(dx, dy) || 1), dy / (Math.hypot(dx, dy) || 1), stepLen, r.props);
-        if (hit) {
-          const hx = px + (dx / (Math.hypot(dx, dy) || 1)) * hit.t;
-          const hy = py + (dy / (Math.hypot(dx, dy) || 1)) * hit.t;
-          this.hitProp(hit.prop, b.dmg, Math.atan2(dy, dx));
-          this.decals?.hole(hx, hy, b.from === 'player' ? 2.4 : 2);
-          dead = true;
+        // Props. Swords and coins pass straight through them.
+        if (b.kind !== 'sword' && b.kind !== 'coin') {
+          const hit = rayHitProp(px, py, dx / (Math.hypot(dx, dy) || 1), dy / (Math.hypot(dx, dy) || 1), stepLen, r.props);
+          if (hit) {
+            const hx = px + (dx / (Math.hypot(dx, dy) || 1)) * hit.t;
+            const hy = py + (dy / (Math.hypot(dx, dy) || 1)) * hit.t;
+            this.hitProp(hit.prop, b.dmg, Math.atan2(dy, dx));
+            this.decals?.hole(hx, hy, b.from === 'player' ? 2.4 : 2);
+            dead = true;
+          }
         }
       }
 
@@ -1476,10 +1862,19 @@ export class Game {
         }
       }
 
-      // Bounds.
+      // Bounds. Walls stop bullets; Kane's sword ricochets off them.
       if (!dead && (b.x < 20 || b.x > r.w - 20 || b.y < 20 || b.y > r.h - 20)) {
-        this.decals?.hole(clamp(b.x, 20, r.w - 20), clamp(b.y, 20, r.h - 20), 2);
-        dead = true;
+        if (b.kind === 'sword' && !b.ret) {
+          b.vx *= -0.9;
+          b.vy *= -0.9;
+          b.x = clamp(b.x, 20, r.w - 20);
+          b.y = clamp(b.y, 20, r.h - 20);
+          this.audio.hit();
+          this.fx.sparks(b.x, b.y, Math.atan2(b.vy, b.vx), 5, '#dfe6f2');
+        } else {
+          this.decals?.hole(clamp(b.x, 20, r.w - 20), clamp(b.y, 20, r.h - 20), 2);
+          dead = true;
+        }
       }
 
       if (dead) this.bullets.splice(i, 1);
@@ -1622,6 +2017,12 @@ export class Game {
     ctx.fillStyle = '#06070b';
     ctx.fillRect(0, 0, this.vw, this.vh);
 
+    // THE JOB draws its own world, its own HUD, and all.
+    if (this.state === 'snipe' && this.snipe) {
+      this.snipe.draw(ctx, this.vw, this.vh);
+      return;
+    }
+
     this.glows.length = 0;
     const extraLights: { x: number; y: number; r: number; i: number }[] = [];
     ctx.save();
@@ -1687,8 +2088,10 @@ export class Game {
         const p = this.player;
         const ws = p.weapons[p.slot];
         const blood = clamp(1 - p.hp / p.maxHp, 0, 1);
+        // Crouched: a lower stance and a smaller frame. Quiet looks quiet.
+        const cr = p.crouch ? clamp(p.crouchT / 0.18, 0, 1) : 0;
         drawHumanoid(ctx, {
-          x: p.x, y: p.y, aim: p.aim, face: p.face, r: p.r,
+          x: p.x, y: p.y, aim: p.aim, face: p.face, r: p.r * (1 - cr * 0.16),
           suit: JOHN, blood,
           kind: 'john',
           gun: p.meleeT > 0 ? 'none' : (ws.def.sound === 'smg' ? 'smg' : ws.def.sound),
@@ -1703,6 +2106,7 @@ export class Game {
           whip: p.meleeT > 0 ? clamp(p.meleeT / 0.22, 0, 1) : 0,
           suppressed: ws.mods.some((m) => attachmentById(m)?.id === 'supp'),
           rim: '#ffe6b8',
+          crouch: cr,
         });
         if (p.iFrames > 0 && p.alive) {
           ctx.save();
@@ -1996,7 +2400,7 @@ export class Game {
     });
 
     if (e.isBoss && e.alive) {
-      // A marker ring, so the Cleaner reads as the thing to respect.
+      // A marker ring, so the boss reads as the thing to respect.
       ctx.save();
       ctx.translate(e.x, e.y);
       ctx.scale(1, 0.42);
@@ -2005,6 +2409,80 @@ export class Game {
       ctx.beginPath();
       ctx.arc(0, e.r * 1.6, e.r * 1.8, 0, TAU);
       ctx.stroke();
+      ctx.restore();
+    }
+
+    if (e.kind === 'boss' && e.alive) {
+      // The mop: a broom head on a long handle, and a windup arc before it swings.
+      const swing = e.auxT > 0 ? 1 - e.auxT / 0.62 : 0;
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.rotate(e.aim);
+      if (e.auxT > 0) {
+        // Windup tell: a golden wedge showing where you are about to go.
+        ctx.save();
+        ctx.globalAlpha = 0.22 + swing * 0.3;
+        ctx.fillStyle = '#e8b54a';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, 520, -0.16, 0.16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      const a = e.auxT > 0 ? -0.9 + swing * 1.8 : 0.5;
+      ctx.rotate(a);
+      ctx.strokeStyle = '#6b4a2e';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(e.r * 0.4, 0);
+      ctx.lineTo(e.r * 2.6, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#d8c9a8';
+      roundRect(ctx, e.r * 2.6, -9, 16, 18, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(120,90,60,0.8)';
+      ctx.lineWidth = 1.4;
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.moveTo(e.r * 2.6 + 4, i * 4);
+        ctx.lineTo(e.r * 2.6 + 14, i * 5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (e.kind === 'kane' && e.alive) {
+      // The sword, sheathed at his back until he needs it.
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.rotate(e.aim);
+      ctx.strokeStyle = '#cfd8e6';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-e.r * 0.4, -e.r * 0.9);
+      ctx.lineTo(e.r * 1.7, -e.r * 1.35);
+      ctx.stroke();
+      ctx.strokeStyle = '#3a3f4d';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-e.r * 0.4, -e.r * 0.9);
+      ctx.lineTo(-e.r * 1.1, -e.r * 0.72);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (e.kind === 'winston' && e.alive) {
+      // The manager's gold pistols, glinting.
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.rotate(e.aim);
+      ctx.fillStyle = '#e8b54a';
+      roundRect(ctx, e.r * 0.7, -3.4, e.r * 1.2, 6.8, 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      roundRect(ctx, e.r * 0.8, -2.4, e.r * 0.5, 2, 1);
+      ctx.fill();
       ctx.restore();
     }
 
@@ -2034,6 +2512,50 @@ export class Game {
     ctx.lineCap = 'round';
     for (const b of this.bullets) {
       const a = Math.atan2(b.vy, b.vx);
+      if (b.kind === 'sword') {
+        // Kane's sword: a blade with a glint, spinning on the way out.
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate((b.spin ?? 0) + a);
+        ctx.strokeStyle = 'rgba(223,230,242,0.5)';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(-14, 0);
+        ctx.lineTo(14, 0);
+        ctx.stroke();
+        ctx.strokeStyle = '#dfe6f2';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-13, 0);
+        ctx.lineTo(15, 0);
+        ctx.stroke();
+        ctx.strokeStyle = '#e8b54a';
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.moveTo(-13, -3);
+        ctx.lineTo(-13, 3);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+      if (b.kind === 'coin') {
+        // Winston's gold: a spinning disc with a bright edge.
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        const sq = Math.abs(Math.cos((b.life * 14) % TAU));
+        ctx.scale(1, 0.4 + sq * 0.6);
+        ctx.fillStyle = '#e8b54a';
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r + 1.4, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = '#fff0c4';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r * 0.55, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
       const len = b.kind === 'rifle' ? 30 : b.from === 'enemy' ? 13 : 17;
       const col = b.from === 'player' ? '255,236,190' : '255,150,110';
       // Two-pass stroke reads as a glowing tracer without a per-bullet gradient.
@@ -2198,7 +2720,8 @@ export class Game {
       roundRect(ctx, x, 29, w * clamp(boss.hp / boss.maxHp, 0, 1), 14, 5);
       ctx.fill();
       ctx.restore();
-      this.text(ctx, 'THE CLEANER', this.vw / 2, 22, { size: 12, color: '#e8b54a', align: 'center', spacing: '4px' });
+      const bossName = ENEMIES[boss.kind].name;
+      this.text(ctx, bossName, this.vw / 2, 22, { size: 12, color: '#e8b54a', align: 'center', spacing: '4px' });
     }
 
     // --- bottom left: suit, markers, dash, focus ---
@@ -2373,6 +2896,33 @@ export class Game {
     ctx.restore();
   }
 
+  private landFromLaunch() {
+    const p = this.player;
+    if (p.launchedHit) {
+      this.camera.addShake(12);
+      this.audio.thud();
+      this.fx.sparks(p.x, p.y, 0, 12, '#e8b54a');
+      this.fx.ring(p.x, p.y, 84, '#e8b54a', 0.32);
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        if (dist2(e.x, e.y, p.x, p.y) < 132 * 132) this.damageEnemy(e, 30, Math.random() * TAU, true);
+      }
+    }
+    p.launchedT = 0;
+    p.iFrames = Math.max(p.iFrames, 0.5);
+    this.fx.smoke(p.x, p.y + p.r, 4, 'rgba(190,190,200,1)', -20);
+  }
+
+  /** Would a body this size, flying in this direction, reach a wall? */
+  private wallAhead(dx: number, dy: number): boolean {
+    const p = this.player;
+    const r = this.room;
+    const x = p.x + dx * (p.r + 26);
+    const y = p.y + dy * (p.r + 26);
+    if (x < 14 || x > r.w - 14 || y < 14 || y > r.h - 14) return true;
+    return r.props.some((pr) => !pr.dead && pr.solid && circleRect(x, y, p.r, pr.x, pr.y, pr.w, pr.h));
+  }
+
   private drawTitle(ctx: CanvasRenderingContext2D) {
     this.veil(ctx, 0.74);
     const t = this.titleT;
@@ -2390,6 +2940,28 @@ export class Game {
     ctx.lineTo(cx + 150, this.vh * 0.24 + 104);
     ctx.stroke();
     ctx.restore();
+    // --- menu: the run, or the job ---
+    const items = ['THE RUN', 'THE JOB (3D)'];
+    items.forEach((label, i) => {
+      const y = this.vh * 0.46 + i * 34;
+      const on = this.menuIndex === i;
+      this.text(ctx, label, cx, y, {
+        size: on ? 22 : 16,
+        color: on ? '#f2d98a' : '#6b6f7d',
+        align: 'center',
+        spacing: on ? '6px' : '4px',
+      });
+      if (on) {
+        this.text(ctx, '>', cx - 130, y, { size: 18, color: '#e8b54a', align: 'center' });
+        this.text(ctx, '<', cx + 130, y, { size: 18, color: '#e8b54a', align: 'center' });
+      }
+    });
+
+    const diff = DIFFS[this.diffIndex];
+    this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, this.vh * 0.66, { size: 13, color: '#f2d98a', align: 'center', spacing: '3px' });
+
+    const pulse = 0.55 + Math.sin(t * 3) * 0.35;
+    this.text(ctx, 'CLICK OR PRESS ENTER', cx, this.vh * 0.72, { size: 14, color: '#f4f2ea', align: 'center', spacing: '4px', alpha: pulse });
 
     const lines: [string, string][] = [
       ['MOVE', 'W A S D'],
@@ -2397,26 +2969,23 @@ export class Game {
       ['FIRE', 'LEFT CLICK'],
       ['PISTOL WHIP', 'RIGHT CLICK / F'],
       ['KNEE SLIDE (I-FRAMES)', 'SHIFT / SPACE'],
+      ['CROUCH (QUIET FEET)', 'C / CTRL'],
       ['RELOAD', 'R'],
       ['SWAP GUN', 'Q'],
       ['PICK UP GUN', 'G'],
       ['FOCUS (BULLET TIME)', 'HOLD E'],
+      ['THE JOB (3D)', 'J'],
       ['PAUSE', 'ESC'],
     ];
-    const y0 = this.vh * 0.52;
+    const y0 = this.vh * 0.78;
     lines.forEach(([k, v], i) => {
       const col = i % 2 === 0 ? cx - 330 : cx + 40;
-      const row = Math.floor(i / 2) * 26;
-      this.text(ctx, k, col, y0 + row, { size: 12, color: '#9aa0ad', spacing: '1px' });
-      this.text(ctx, v, col + 210, y0 + row, { size: 12, color: '#e8e6df', spacing: '1px' });
+      const row = Math.floor(i / 2) * 22;
+      this.text(ctx, k, col, y0 + row, { size: 11, color: '#9aa0ad', spacing: '1px' });
+      this.text(ctx, v, col + 210, y0 + row, { size: 11, color: '#e8e6df', spacing: '1px' });
     });
 
-    const diff = DIFFS[this.diffIndex];
-    this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, this.vh * 0.82, { size: 13, color: '#f2d98a', align: 'center', spacing: '3px' });
-
-    const pulse = 0.55 + Math.sin(t * 3) * 0.35;
-    this.text(ctx, 'CLICK OR PRESS ANY KEY', cx, this.vh * 0.89, { size: 16, color: '#f4f2ea', align: 'center', spacing: '6px', alpha: pulse });
-    this.text(ctx, `BEST ${this.best}   ·   SEED ${this.seedText}`, cx, this.vh * 0.94, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
+    this.text(ctx, `BEST ${this.best}   ·   SEED ${this.seedText}`, cx, this.vh * 0.96, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
   }
 
   private drawPaused(ctx: CanvasRenderingContext2D) {

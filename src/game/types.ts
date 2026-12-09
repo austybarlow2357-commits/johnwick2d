@@ -55,7 +55,7 @@ export interface Prop {
   tint: string;
 }
 
-export type EnemyKind = 'rusher' | 'flanker' | 'gunner' | 'shotgunner' | 'shield' | 'sniper' | 'brute' | 'boss';
+export type EnemyKind = 'rusher' | 'flanker' | 'gunner' | 'shotgunner' | 'shield' | 'sniper' | 'brute' | 'boss' | 'kane' | 'winston';
 
 export interface Enemy {
   id: number;
@@ -69,7 +69,7 @@ export interface Enemy {
   maxHp: number;
   aim: number;
   face: number;
-  state: 'spawn' | 'seek' | 'telegraph' | 'fire' | 'stun' | 'dead' | 'search' | 'patrol';
+  state: 'spawn' | 'enter' | 'seek' | 'telegraph' | 'fire' | 'stun' | 'dead' | 'search' | 'patrol';
   t: number;
   cd: number;
   stun: number;
@@ -93,6 +93,18 @@ export interface Enemy {
   /** The angle the killing shot travelled — the body falls along it. */
   fallDir: number;
   seeRange: number;
+  /** Half-angle of his vision cone. Behind him, you are not there. */
+  fov: number;
+  /** Where he is walking in from, while he is still coming through the door. */
+  entryX: number;
+  entryY: number;
+  /** Boss set-piece timer: the mop swing, the sword toss, the coin shower. */
+  auxT: number;
+  auxCd: number;
+  /** The mop's windup flag, so the swing only launches you once. */
+  launchedCd: number;
+  /** Cooldown between "what was that?" investigations, so they do not ping-pong. */
+  hearCd: number;
   lastSeenX: number;
   lastSeenY: number;
   loseT: number;
@@ -114,9 +126,13 @@ export interface Bullet {
   life: number;
   from: 'player' | 'enemy';
   pierce: number;
-  kind: 'pistol' | 'smg' | 'shotgun' | 'rifle' | 'enemy' | 'boss';
+  kind: 'pistol' | 'smg' | 'shotgun' | 'rifle' | 'enemy' | 'boss' | 'sword' | 'coin';
   hitIds: number[];
   trail: number;
+  /** Kane's sword: flies out, then comes home to the hand that threw it. */
+  ret?: boolean;
+  homeId?: number;
+  spin?: number;
 }
 
 export type PickupKind = 'ammo' | 'health' | 'weapon' | 'mod' | 'gear';
@@ -200,7 +216,8 @@ export interface FloatText {
 
 export interface Wave {
   delay: number;
-  spawns: { kind: EnemyKind; x: number; y: number }[];
+  /** Spawns come in through a door: (dx, dy) is the door, (x, y) is where they surface. */
+  spawns: { kind: EnemyKind; x: number; y: number; dx: number; dy: number }[];
 }
 
 export interface Biome {
@@ -238,7 +255,7 @@ export interface Room {
   /** How many waves have actually been released — the clear test needs this. */
   wavesSpawned: number;
   waveTimer: number;
-  pendingSpawns: { kind: EnemyKind; x: number; y: number; t: number }[];
+  pendingSpawns: { kind: EnemyKind; x: number; y: number; dx: number; dy: number; t: number }[];
   isBoss: boolean;
   cleared: boolean;
   clearT: number;
@@ -317,6 +334,16 @@ export interface PlayerState {
   invulnTell: number;
   walkPhase: number;
   muzzle: number;
+  /** Crouched: slower, and quiet enough that nobody hears the footsteps. */
+  crouch: boolean;
+  crouchT: number;
+  /** How loud he is being, for the ears of the room. */
+  moveNoise: number;
+  /** The Cleaner's mop put you in the air, heading for a wall. */
+  launchedT: number;
+  launchedDirX: number;
+  launchedDirY: number;
+  launchedHit: boolean;
 }
 
 export interface Upgrade {

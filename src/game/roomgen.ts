@@ -1,6 +1,6 @@
 import type { Biome, EnemyKind, Prop, Room, Wave } from './types.js';
 import { RNG, clamp } from '../core/math.js';
-import { biomeForFloor, budgetFor, costOf, enemyPoolFor } from '../data/palette.js';
+import { biomeForFloor, budgetFor, costOf, enemyPoolFor, BOSS_CYCLE } from '../data/palette.js';
 import { makeFloorCanvas, propTint } from '../render/props.js';
 import { inSpawnZone, makeProp, overlapsAny } from './physics.js';
 
@@ -12,6 +12,12 @@ const ROOM_NAMES: Record<string, string[]> = {
 };
 
 export const BOSS_EVERY = 5;
+
+/** Which boss takes the floor on a boss room — they rotate, every time. */
+export function bossForRoom(index: number): { kind: EnemyKind; name: string; sub: string } {
+  const nth = Math.max(0, Math.floor((index + 1) / BOSS_EVERY) - 1);
+  return BOSS_CYCLE[nth % BOSS_CYCLE.length];
+}
 
 interface LayoutCtx {
   rng: RNG;
@@ -419,6 +425,7 @@ function buildWaves(
   rng: RNG, index: number, isBoss: boolean, doors: Room['doors'], w: number, h: number, budgetMult: number,
 ): Wave[] {
   const pool = enemyPoolFor(index);
+  const bossKind = bossForRoom(index).kind;
   const waves: Wave[] = [];
   const count = isBoss ? 2 : 1 + (index >= 3 ? 1 : 0) + (index >= 8 ? 1 : 0);
   const total = isBoss ? 0 : budgetFor(index, isBoss) * budgetMult;
@@ -429,18 +436,18 @@ function buildWaves(
     const spawns: Wave['spawns'] = [];
     let guard = 0;
     while (budget > 0.8 && guard++ < 40) {
-      const kind: EnemyKind = isBoss && wi === 0 && spawns.length === 0 ? 'boss' : rng.pick(pool);
+      const kind: EnemyKind = isBoss && wi === 0 && spawns.length === 0 ? bossKind : rng.pick(pool);
       const cost = costOf(kind);
       if (cost > budget + 1.2) continue;
       budget -= cost;
       const door = rng.pick(doors);
       const p = spawnPointFor(door, rng, w, h);
-      spawns.push({ kind, x: p.x, y: p.y });
+      spawns.push({ kind, x: p.x, y: p.y, dx: door.x, dy: door.y });
     }
     if (spawns.length === 0 && isBoss && wi === 0) {
       const door = rng.pick(doors);
       const p = spawnPointFor(door, rng, w, h);
-      spawns.push({ kind: 'boss', x: p.x, y: p.y });
+      spawns.push({ kind: bossKind, x: p.x, y: p.y, dx: door.x, dy: door.y });
     }
     if (spawns.length) waves.push({ delay: wi === 0 ? 1.1 : rng.range(1.4, 2.6), spawns });
   }
@@ -543,7 +550,7 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
   const nextBiome = biomeForFloor((nextFloor - 1) % 4 + 1);
   const nextIsBoss = (nextIndex + 1) % BOSS_EVERY === 0;
   const nextNames = ROOM_NAMES[nextBiome.id] ?? ROOM_NAMES.continental;
-  const nextName = nextIsBoss ? 'THE CLEANER' : nextNames[nextIndex % nextNames.length];
+  const nextName = nextIsBoss ? bossForRoom(nextIndex).name : nextNames[nextIndex % nextNames.length];
 
   const names = ROOM_NAMES[biome.id] ?? ROOM_NAMES.continental;
   const room: Room = {
@@ -566,7 +573,7 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
     kills: 0,
     damageTaken: 0,
     floorCanvas: makeFloorCanvas(biome, w, h, (seed + index) >>> 0, doors),
-    name: isBoss ? `FLOOR ${floor} — THE CLEANER` : names[index % names.length],
+    name: isBoss ? `FLOOR ${floor} — ${bossForRoom(index).name}` : names[index % names.length],
     nextName,
     nextBiome,
   };

@@ -262,6 +262,18 @@ export class Audio {
     this.tone({ freq: 1760, dur: 0.1, gain: 0.1, type: 'triangle', delay: 0.06 });
   }
 
+  /** The mop swing: a wet woosh. */
+  mop() {
+    this.burst({ dur: 0.34, gain: 0.4, freq: 900, q: 0.7, sweepTo: 180, send: 0.5 });
+    this.tone({ freq: 240, to: 90, dur: 0.3, gain: 0.22, type: 'sawtooth' });
+  }
+
+  /** You hit the wall. The room feels it. */
+  thud() {
+    this.tone({ freq: 120, to: 40, dur: 0.28, gain: 0.5, type: 'sine' });
+    this.burst({ dur: 0.2, gain: 0.3, freq: 500, q: 0.5, sweepTo: 90 });
+  }
+
   clear() {
     [523, 659, 784, 1046].forEach((f, i) =>
       this.tone({ freq: f, dur: 0.5, gain: 0.14, type: 'triangle', send: 0.5, delay: i * 0.09 }),
