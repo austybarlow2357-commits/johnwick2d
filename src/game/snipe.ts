@@ -284,9 +284,10 @@ export class SnipeJob {
       }
     }
 
-    // Street lamps in front of the facade.
-    for (let i = 0; i < 3; i++) {
-      const lx = (i - 1) * 340;
+    // Street lamps in front of the facade. Never dead centre — the middle
+    // room is the one the camera frames, and a pole through it splits the
+    // whole shot in half. Four lamps, flanking.
+    for (const lx of [-680, -340, 340, 680]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3, 120, 6), new THREE.MeshLambertMaterial({ color: 0x241f2e }));
       post.position.set(lx, 60, 300);
       scene.add(post);

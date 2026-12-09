@@ -493,9 +493,12 @@ test('gunfire through a wall alerts once: walk to it, look around, fight on sigh
     g.makeNoise(noiseX + 8, noiseY + 8, 1);
     const reAlerted = Math.hypot(e.lastSeenX - ls0.x, e.lastSeenY - ls0.y) > 40;
 
-    // Let him finish the walk.
-    await wait(3000);
-    const arrived = Math.hypot(e.x - noiseX, e.y - noiseY);
+    // Let him finish the walk — poll, don't guess at a fixed window.
+    let arrived = 1e9;
+    for (let w = 0; w < 40 && arrived > 90; w++) {
+      await wait(150);
+      arrived = Math.hypot(e.x - noiseX, e.y - noiseY);
+    }
     const walking = e.state;
 
     // Nothing there: he looks around — his whole body turns on the spot.
