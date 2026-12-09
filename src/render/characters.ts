@@ -1,7 +1,22 @@
-import type { Suit } from '../game/types.js';
-import { clamp } from '../core/math.js';
+import type { EnemyKind, Suit } from '../game/types.js';
+import { clamp, lerp } from '../core/math.js';
 import { shade } from './props.js';
 
+/**
+ * Every person on screen is drawn here, from above.
+ *
+ * The whole trick of a top-down suited man is *order*: the far arm goes behind
+ * the torso, the torso is a tailored silhouette rather than an oval, the shirt
+ * and tie are clipped inside it so they read as cloth and not as paint, the
+ * near arm and the gun sit on top, and the head last, small and offset toward
+ * whatever he is looking at. Arms are two segments with a bend, because a
+ * straight line from shoulder to hand reads as a coat sleeve glued to a wall.
+ *
+ * Silhouette does the identifying. A brute is bare-shouldered and enormous, a
+ * sniper wears a long coat, the Cleaner wears tails and a hat, a rusher has his
+ * sleeves rolled. You should be able to pick each one out of a crowd with the
+ * colour turned off.
+ */
 export interface HumanoidOpts {
   x: number;
   y: number;
@@ -22,7 +37,83 @@ export interface HumanoidOpts {
   scale?: number;
   shadow?: boolean;
   melee?: number;
+  /** Who this is. Drives the silhouette, the hair and the props he carries. */
+  kind?: EnemyKind | 'john';
+  /** Reload pose, 0..1 — the gun tips, the free hand goes to the magazine. */
+  reload?: number;
+  /** A suppressor is fitted: longer barrel, and no muzzle flare. */
+  suppressed?: boolean;
+  /** 0..1 — mid pistol whip; the gun arm swings across. */
+  whip?: number;
 }
+
+/** What the silhouette is, once you know who is wearing it. */
+interface Build {
+  /** Shoulder half-width and torso depth, in units of r. */
+  shoulder: number;
+  depth: number;
+  /** 0..1 — how much a long coat flares out behind him. */
+  coat: number;
+  head: number;
+  hair: 'wick' | 'crop' | 'bald' | 'slick';
+  beard: boolean;
+  /** Sleeves end at the elbow and the forearm is bare. */
+  rolled: boolean;
+  earpiece: boolean;
+  hat: 'fedora' | 'cap' | 'none';
+  bandolier: boolean;
+  plate: boolean;
+}
+
+const BUILDS: Record<string, Build> = {
+  john: {
+    shoulder: 1.2, depth: 0.88, coat: 0, head: 0.44,
+    hair: 'wick', beard: true, rolled: false, earpiece: false,
+    hat: 'none', bandolier: false, plate: false,
+  },
+  rusher: {
+    shoulder: 1.12, depth: 0.8, coat: 0, head: 0.42,
+    hair: 'crop', beard: false, rolled: true, earpiece: false,
+    hat: 'none', bandolier: false, plate: false,
+  },
+  flanker: {
+    shoulder: 1.18, depth: 0.86, coat: 0.1, head: 0.43,
+    hair: 'slick', beard: false, rolled: false, earpiece: true,
+    hat: 'none', bandolier: false, plate: false,
+  },
+  gunner: {
+    shoulder: 1.22, depth: 0.9, coat: 0.12, head: 0.44,
+    hair: 'crop', beard: true, rolled: false, earpiece: false,
+    hat: 'none', bandolier: false, plate: false,
+  },
+  shotgunner: {
+    shoulder: 1.34, depth: 1.0, coat: 0.34, head: 0.46,
+    hair: 'bald', beard: true, rolled: false, earpiece: false,
+    hat: 'none', bandolier: true, plate: false,
+  },
+  shield: {
+    shoulder: 1.4, depth: 1.02, coat: 0.06, head: 0.44,
+    hair: 'crop', beard: false, rolled: false, earpiece: false,
+    hat: 'none', bandolier: false, plate: true,
+  },
+  sniper: {
+    shoulder: 1.1, depth: 0.84, coat: 0.52, head: 0.42,
+    hair: 'slick', beard: false, rolled: false, earpiece: true,
+    hat: 'none', bandolier: false, plate: false,
+  },
+  brute: {
+    shoulder: 1.62, depth: 1.12, coat: 0, head: 0.48,
+    hair: 'bald', beard: true, rolled: true, earpiece: false,
+    hat: 'none', bandolier: true, plate: false,
+  },
+  boss: {
+    shoulder: 1.3, depth: 0.96, coat: 0.72, head: 0.45,
+    hair: 'slick', beard: true, rolled: false, earpiece: false,
+    hat: 'fedora', bandolier: false, plate: false,
+  },
+};
+
+const buildFor = (kind?: HumanoidOpts['kind']): Build => BUILDS[kind ?? 'john'] ?? BUILDS.john;
 
 function blob(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, rot: number) {
   ctx.beginPath();
@@ -48,205 +139,688 @@ export function drawShadow(ctx: CanvasRenderingContext2D, x: number, y: number, 
   ctx.globalAlpha = a;
   ctx.fillStyle = '#000';
   ctx.beginPath();
-  ctx.ellipse(x + r * 0.28, y + r * 0.42, r * 0.95, r * 0.55, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + r * 0.3, y + r * 0.46, r * 1.02, r * 0.58, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
 
 /**
- * A suited man seen from a tilted top-down camera: shoulders across the aim
- * axis, shirt + tie down the chest, arms and gun rotated to the aim angle,
- * head on top. Blood accumulates on the jacket as he takes damage.
+ * A tailored torso seen from above: narrow at the spine, broad across the
+ * shoulders, rounded at the chest. Everything drawn on top of it gets clipped
+ * to this path, which is what stops the shirt from looking painted on.
+ */
+function torsoPath(ctx: CanvasRenderingContext2D, d: number, s: number) {
+  ctx.beginPath();
+  ctx.moveTo(-d * 0.92, 0);
+  ctx.bezierCurveTo(-d * 1.02, -s * 0.66, -d * 0.42, -s * 0.99, d * 0.12, -s * 1.0);
+  ctx.bezierCurveTo(d * 0.58, -s * 1.02, d * 0.88, -s * 0.6, d * 0.97, -s * 0.2);
+  ctx.bezierCurveTo(d * 1.03, -s * 0.07, d * 1.03, s * 0.07, d * 0.97, s * 0.2);
+  ctx.bezierCurveTo(d * 0.88, s * 0.6, d * 0.58, s * 1.02, d * 0.12, s * 1.0);
+  ctx.bezierCurveTo(-d * 0.42, s * 0.99, -d * 1.02, s * 0.66, -d * 0.92, 0);
+  ctx.closePath();
+}
+
+/**
+ * One arm: shoulder, elbow, hand. The elbow is pushed out perpendicular to the
+ * line between the two ends, and how far out depends on how straight the arm
+ * already is — a reaching arm is nearly straight, a cocked one has a real bend.
+ */
+function drawArm(
+  ctx: CanvasRenderingContext2D,
+  sx: number, sy: number, hx: number, hy: number,
+  width: number, sleeve: string, skin: string, rolled: boolean, bend: number,
+) {
+  const mx = (sx + hx) / 2;
+  const my = (sy + hy) / 2;
+  const dx = hx - sx;
+  const dy = hy - sy;
+  const len = Math.hypot(dx, dy) || 1;
+  // Perpendicular, always outward from the body centre.
+  const px = -dy / len;
+  const py = dx / len;
+  const out = px * sx + py * sy < 0 ? -1 : 1;
+  const ex = mx + px * out * bend;
+  const ey = my + py * out * bend;
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = sleeve;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(ex, ey);
+  ctx.lineTo(hx, hy);
+  ctx.stroke();
+
+  if (rolled) {
+    // Bare forearm past the elbow, and a rolled cuff where the sleeve ends.
+    ctx.strokeStyle = skin;
+    ctx.lineWidth = width * 0.78;
+    ctx.beginPath();
+    ctx.moveTo(lerp(ex, hx, 0.18), lerp(ey, hy, 0.18));
+    ctx.lineTo(hx, hy);
+    ctx.stroke();
+    ctx.strokeStyle = shade(sleeve, 26);
+    ctx.lineWidth = width * 1.02;
+    ctx.beginPath();
+    ctx.moveTo(lerp(ex, hx, 0.1), lerp(ey, hy, 0.1));
+    ctx.lineTo(lerp(ex, hx, 0.24), lerp(ey, hy, 0.24));
+    ctx.stroke();
+  }
+  return { ex, ey };
+}
+
+/** A white sliver at the wrist. Small, and it does more than anything else. */
+function cuff(ctx: CanvasRenderingContext2D, x: number, y: number, a: number, w: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(a);
+  ctx.fillStyle = '#f4f5f8';
+  rrect(ctx, -w * 0.3, -w * 0.62, w * 0.6, w * 1.24, w * 0.2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * The gun, held two-handed. Drawn in aim space with the grip at the origin, so
+ * the hands can be placed against it rather than the other way round.
+ */
+function drawGun(
+  ctx: CanvasRenderingContext2D, o: HumanoidOpts, r: number, grip: number,
+) {
+  const sup = o.suppressed ? 1 : 0;
+  const dark = '#23262d';
+  const steel = '#3a3f4a';
+  ctx.save();
+  ctx.translate(grip, 0);
+
+  if (o.gun === 'shotgun') {
+    ctx.fillStyle = '#5b3a22';
+    rrect(ctx, -r * 0.85, -r * 0.2, r * 0.85, r * 0.4, r * 0.14);
+    ctx.fill();
+    ctx.fillStyle = dark;
+    rrect(ctx, -r * 0.1, -r * 0.17, r * 1.75, r * 0.34, r * 0.1);
+    ctx.fill();
+    // pump
+    ctx.fillStyle = '#4a3020';
+    rrect(ctx, r * 0.55, -r * 0.24, r * 0.5, r * 0.48, r * 0.12);
+    ctx.fill();
+    if (sup) {
+      ctx.fillStyle = steel;
+      rrect(ctx, r * 1.5, -r * 0.24, r * 0.6, r * 0.48, r * 0.16);
+      ctx.fill();
+    }
+  } else if (o.gun === 'rifle') {
+    ctx.fillStyle = '#33281e';
+    rrect(ctx, -r * 0.95, -r * 0.18, r * 0.95, r * 0.38, r * 0.12);
+    ctx.fill();
+    ctx.fillStyle = dark;
+    rrect(ctx, -r * 0.2, -r * 0.15, r * 2.15, r * 0.3, r * 0.08);
+    ctx.fill();
+    // scope
+    ctx.fillStyle = steel;
+    rrect(ctx, r * 0.25, -r * 0.34, r * 0.8, r * 0.26, r * 0.1);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(160,210,240,0.85)';
+    blob(ctx, r * 1.0, -r * 0.21, r * 0.1, r * 0.1, 0);
+    if (sup) {
+      ctx.fillStyle = steel;
+      rrect(ctx, r * 1.75, -r * 0.2, r * 0.5, r * 0.4, r * 0.14);
+      ctx.fill();
+    }
+  } else if (o.gun === 'smg') {
+    ctx.fillStyle = dark;
+    rrect(ctx, -r * 0.25, -r * 0.17, r * 1.45, r * 0.34, r * 0.09);
+    ctx.fill();
+    // magazine hangs below the receiver
+    ctx.fillStyle = steel;
+    rrect(ctx, r * 0.05, r * 0.1, r * 0.3, r * 0.7, r * 0.08);
+    ctx.fill();
+    if (sup) {
+      ctx.fillStyle = steel;
+      rrect(ctx, r * 1.1, -r * 0.14, r * 0.55, r * 0.28, r * 0.12);
+      ctx.fill();
+    }
+  } else {
+    // pistol: slide, frame, grip angled back into the palm
+    ctx.fillStyle = dark;
+    rrect(ctx, -r * 0.18, -r * 0.15, r * 1.0, r * 0.3, r * 0.08);
+    ctx.fill();
+    ctx.fillStyle = steel;
+    rrect(ctx, -r * 0.05, -r * 0.02, r * 0.3, r * 0.52, r * 0.08);
+    ctx.fill();
+    // slide serrations and a brass glint on the rail
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    for (let i = 0; i < 3; i++) ctx.fillRect(r * 0.5 + i * r * 0.09, -r * 0.13, r * 0.04, r * 0.26);
+    ctx.fillStyle = 'rgba(232,181,74,0.8)';
+    ctx.fillRect(r * 0.62, -r * 0.11, r * 0.22, r * 0.07);
+    if (sup) {
+      ctx.fillStyle = steel;
+      rrect(ctx, r * 0.8, -r * 0.17, r * 0.72, r * 0.34, r * 0.14);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * A suited man seen from a tilted top-down camera.
+ *
+ * Order matters: far arm, torso, cloth, near arm and gun, head, hat. Blood is
+ * the health bar and it does three things — it stains, it loosens the tie, and
+ * past two thirds it tears the shoulder seam.
  */
 export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
   const s = o.scale ?? 1;
   const r = o.r * s;
   const dead = o.dead ?? 0;
+  const b = buildFor(o.kind);
+  const blood = clamp(o.blood, 0, 1);
+  const reload = clamp(o.reload ?? 0, 0, 1);
+  const whip = clamp(o.whip ?? 0, 0, 1);
+  const hat = o.suit.hat === 'fedora' || o.suit.hat === 'cap' ? o.suit.hat : b.hat;
 
-  if (o.shadow !== false && dead < 0.6) drawShadow(ctx, o.x, o.y, r, 0.34 * (1 - dead));
+  if (o.shadow !== false && dead < 0.6) drawShadow(ctx, o.x, o.y, r * (1 + b.coat * 0.2), 0.36 * (1 - dead));
 
   ctx.save();
   ctx.translate(o.x, o.y);
   if (dead > 0) {
-    ctx.globalAlpha = 1 - dead * 0.85;
-    ctx.rotate(dead * 1.4);
-    ctx.scale(1 + dead * 0.25, 1 - dead * 0.35);
+    // He does not spin. He folds: the coat spreads, the arms go limp, the whole
+    // thing settles into the floor.
+    ctx.globalAlpha = 1 - dead * 0.8;
+    ctx.rotate(dead * 0.55);
+    ctx.scale(1 + dead * 0.3, 1 - dead * 0.32);
   }
 
-  const bob = o.moving ? Math.sin(o.walkPhase) * 1.4 * s : 0;
-  const kick = -o.firing * 3.4 * s;
+  const bob = o.moving ? Math.sin(o.walkPhase) * 1.5 * s : Math.sin(o.walkPhase * 0.4) * 0.35 * s;
+  const kick = -o.firing * 3.6 * s;
+  const depth = r * b.depth;
+  const shoulder = r * b.shoulder;
 
-  // --- body -----------------------------------------------------------------
+  // ---------------------------------------------------------------------------
+  // a long coat, flared out behind him, before anything else is drawn
+  // ---------------------------------------------------------------------------
+  if (b.coat > 0.02) {
+    ctx.save();
+    ctx.rotate(o.face);
+    const flare = b.coat * (0.55 + (o.moving ? 0.45 : 0));
+    ctx.fillStyle = shade(o.suit.jacket, -8);
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(-depth * 0.2, side * shoulder * 0.5);
+      ctx.quadraticCurveTo(
+        -depth * (1.1 + flare * 0.9), side * shoulder * (0.7 + flare * 0.5),
+        -depth * (1.25 + flare * 1.1), side * shoulder * 0.16,
+      );
+      ctx.quadraticCurveTo(-depth * 0.9, side * shoulder * 0.1, -depth * 0.2, side * shoulder * 0.1);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // where the hands are, in aim space — worked out once, then used by both arms
+  // ---------------------------------------------------------------------------
+  ctx.save();
+  ctx.translate(kick, 0);
+  ctx.rotate(o.aim);
+
+  const reach = r * (o.melee ? 1.5 : 1.02);
+  const gripX = reach * (0.86 + o.firing * 0.2);
+  const supportX = gripX + r * (o.gun === 'pistol' ? 0.34 : 0.62);
+  const supportY = r * (o.gun === 'pistol' ? 0.3 : 0.16);
+
+  if (reload > 0) {
+    // The gun tips down and away; the support hand drops to the magazine.
+    ctx.rotate(reload * 0.5);
+  }
+  if (whip > 0) {
+    ctx.rotate(-whip * 1.15);
+  }
+
+  const sleeve = b.rolled ? shade(o.suit.jacket, 14) : o.suit.jacket;
+  const armW = r * (b.plate ? 0.5 : b.shoulder > 1.4 ? 0.52 : 0.4);
+
+  // --- the far arm, behind the torso -----------------------------------------
+  const farHandX = o.gun === 'none' || o.melee ? gripX * 0.8 : supportX;
+  const farHandY = o.gun === 'none' || o.melee ? -r * 0.5 : supportY;
+  ctx.save();
+  drawArm(
+    ctx,
+    r * 0.06, -shoulder * 0.78,
+    farHandX, farHandY,
+    armW, shade(sleeve, -10), shade(o.suit.skin, -14), b.rolled,
+    r * (0.34 - o.firing * 0.12),
+  );
+  ctx.fillStyle = shade(o.suit.skin, -14);
+  blob(ctx, farHandX, farHandY, r * 0.21, r * 0.19, 0);
+  ctx.restore();
+
+  // --- torso -----------------------------------------------------------------
   ctx.save();
   ctx.translate(0, bob);
   ctx.rotate(o.face);
 
-  const shoulder = r * 1.2;
-  const depth = r * 0.86;
-
-  // --- torso: an oval whose long axis is across the shoulders ---------------
+  // the jacket itself
+  torsoPath(ctx, depth, shoulder);
   ctx.fillStyle = o.suit.jacket;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, depth, shoulder, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(8,8,12,0.7)';
-  ctx.lineWidth = 1.7 * s;
-  ctx.stroke();
 
-  // shirt front, down the chest — sits in front of the head so the white and
-  // the tie stay visible from directly above
+  // a gradient so the back of him is darker than the chest
+  ctx.save();
+  torsoPath(ctx, depth, shoulder);
+  ctx.clip();
+  const lg = ctx.createLinearGradient(-depth, 0, depth, 0);
+  lg.addColorStop(0, 'rgba(0,0,0,0.42)');
+  lg.addColorStop(0.55, 'rgba(0,0,0,0.06)');
+  lg.addColorStop(1, 'rgba(255,255,255,0.05)');
+  ctx.fillStyle = lg;
+  ctx.fillRect(-depth * 1.2, -shoulder * 1.2, depth * 2.4, shoulder * 2.4);
+
+  // shoulder seams — the tailor's line, and the thing that says "suit"
+  ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+  ctx.lineWidth = 1.3 * s;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(depth * 0.1, side * shoulder * 0.94);
+    ctx.quadraticCurveTo(-depth * 0.1, side * shoulder * 0.6, -depth * 0.62, side * shoulder * 0.5);
+    ctx.stroke();
+  }
+
+  // --- cloth: shirt, collar, tie, lapels, all clipped to the jacket ----------
+  // shirt front
   ctx.fillStyle = o.suit.shirt;
   ctx.beginPath();
-  ctx.ellipse(depth * 0.5, 0, depth * 0.74, shoulder * 0.6, 0, 0, Math.PI * 2);
+  ctx.moveTo(depth * 0.02, -shoulder * 0.24);
+  ctx.lineTo(depth * 0.99, -shoulder * 0.11);
+  ctx.lineTo(depth * 0.99, shoulder * 0.11);
+  ctx.lineTo(depth * 0.02, shoulder * 0.24);
+  ctx.closePath();
   ctx.fill();
 
   // collar wings
-  ctx.fillStyle = o.suit.shirt;
+  ctx.fillStyle = shade(o.suit.shirt, -10);
   for (const side of [-1, 1]) {
     ctx.beginPath();
-    ctx.moveTo(depth * 0.1, side * shoulder * 0.18);
-    ctx.lineTo(depth * 0.62, side * shoulder * 0.66);
-    ctx.lineTo(depth * 0.78, side * shoulder * 0.18);
+    ctx.moveTo(depth * 0.12, side * shoulder * 0.1);
+    ctx.lineTo(depth * 0.46, side * shoulder * 0.42);
+    ctx.lineTo(depth * 0.6, side * shoulder * 0.12);
     ctx.closePath();
     ctx.fill();
   }
 
-  // tie, running out past the chest so it always reads
+  // the tie. It loosens as he bleeds: the knot slides back down the placket and
+  // the whole thing drifts off centre.
+  const loosen = blood * 0.9;
+  const knotX = lerp(depth * 0.24, depth * 0.06, loosen);
+  const drift = loosen * shoulder * 0.22;
   ctx.fillStyle = o.suit.tie;
   ctx.beginPath();
-  ctx.moveTo(depth * 0.2, -shoulder * 0.15);
-  ctx.lineTo(depth * 1.16, -shoulder * 0.09);
-  ctx.lineTo(depth * 1.16, shoulder * 0.09);
-  ctx.lineTo(depth * 0.2, shoulder * 0.15);
+  ctx.moveTo(knotX, -shoulder * 0.13 + drift * 0.3);
+  ctx.quadraticCurveTo(
+    depth * 0.7, -shoulder * 0.1 + drift * 0.7,
+    depth * 1.02, -shoulder * 0.05 + drift,
+  );
+  ctx.lineTo(depth * 1.02, shoulder * 0.05 + drift);
+  ctx.quadraticCurveTo(
+    depth * 0.7, shoulder * 0.1 + drift * 0.7,
+    knotX, shoulder * 0.13 + drift * 0.3,
+  );
   ctx.closePath();
   ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(depth * 0.34, 0, depth * 0.17, shoulder * 0.2, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // knot
+  ctx.fillStyle = shade(o.suit.tie, -18);
+  blob(ctx, knotX, drift * 0.3, depth * 0.15, shoulder * 0.16, 0);
 
-  // lapels cut into the shirt
+  // lapels over the shirt, leaving the tie visible between them
   ctx.fillStyle = o.suit.jacket;
   for (const side of [-1, 1]) {
     ctx.beginPath();
-    ctx.moveTo(-depth * 0.2, side * shoulder * 0.62);
-    ctx.lineTo(depth * 0.7, side * shoulder * 0.2);
-    ctx.lineTo(depth * 0.7, side * shoulder * 0.66);
+    ctx.moveTo(-depth * 0.3, side * shoulder * 0.86);
+    ctx.lineTo(depth * 0.66, side * shoulder * 0.16);
+    ctx.lineTo(depth * 0.74, side * shoulder * 0.72);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+  ctx.lineWidth = 1 * s;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(-depth * 0.3, side * shoulder * 0.86);
+    ctx.lineTo(depth * 0.7, side * shoulder * 0.18);
+    ctx.stroke();
+  }
+
+  // pocket square, on the chest side
+  if (b.coat >= 0.1 || o.kind === 'john' || o.kind === 'boss') {
+    ctx.fillStyle = o.suit.shirt;
+    ctx.beginPath();
+    ctx.moveTo(depth * 0.42, -shoulder * 0.62);
+    ctx.lineTo(depth * 0.62, -shoulder * 0.66);
+    ctx.lineTo(depth * 0.6, -shoulder * 0.44);
     ctx.closePath();
     ctx.fill();
   }
 
-  // blood soaks the suit
-  if (o.blood > 0.02) {
+  // bandolier across the chest for the men who carry more than one magazine
+  if (b.bandolier) {
+    ctx.strokeStyle = '#4a3a26';
+    ctx.lineWidth = r * 0.24;
+    ctx.beginPath();
+    ctx.moveTo(-depth * 0.5, shoulder * 0.9);
+    ctx.lineTo(depth * 0.55, -shoulder * 0.8);
+    ctx.stroke();
+    ctx.fillStyle = '#8a7248';
+    for (let i = 0; i < 4; i++) {
+      const t = 0.15 + i * 0.22;
+      blob(
+        ctx,
+        lerp(-depth * 0.5, depth * 0.55, t),
+        lerp(shoulder * 0.9, -shoulder * 0.8, t),
+        r * 0.1, r * 0.07, 0.5,
+      );
+    }
+  }
+
+  // blood: stains first, then the torn seam
+  if (blood > 0.02) {
     ctx.save();
-    ctx.globalAlpha = clamp(o.blood, 0, 1) * 0.85;
-    ctx.fillStyle = '#6d1018';
-    blob(ctx, depth * 0.2, -shoulder * 0.5, r * 0.5 * o.blood, r * 0.34 * o.blood, 0.4);
-    blob(ctx, -depth * 0.4, shoulder * 0.42, r * 0.6 * o.blood, r * 0.4 * o.blood, -0.3);
-    blob(ctx, depth * 0.7, shoulder * 0.2, r * 0.34 * o.blood, r * 0.3 * o.blood, 0.8);
+    ctx.globalAlpha = blood * 0.8;
+    ctx.fillStyle = '#5e0e15';
+    blob(ctx, depth * 0.24, -shoulder * 0.5, r * 0.52 * blood, r * 0.34 * blood, 0.4);
+    blob(ctx, -depth * 0.42, shoulder * 0.44, r * 0.62 * blood, r * 0.42 * blood, -0.3);
+    blob(ctx, depth * 0.72, shoulder * 0.24, r * 0.36 * blood, r * 0.3 * blood, 0.8);
+    ctx.globalAlpha = blood * 0.5;
+    ctx.fillStyle = '#7d1620';
+    blob(ctx, depth * 0.1, shoulder * 0.1, r * 0.3 * blood, r * 0.5 * blood, 0);
+    ctx.restore();
+    if (blood > 0.66) {
+      // the shoulder seam gives out
+      ctx.save();
+      ctx.strokeStyle = 'rgba(20,6,10,0.8)';
+      ctx.lineWidth = 1.8 * s;
+      ctx.beginPath();
+      ctx.moveTo(depth * 0.1, -shoulder * 0.95);
+      ctx.lineTo(-depth * 0.12, -shoulder * 0.5);
+      ctx.lineTo(depth * 0.02, -shoulder * 0.24);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  ctx.restore(); // clip
+
+  // outline, drawn after the clip so the silhouette stays crisp
+  torsoPath(ctx, depth, shoulder);
+  ctx.strokeStyle = 'rgba(6,7,11,0.72)';
+  ctx.lineWidth = 1.8 * s;
+  ctx.stroke();
+
+  // holster on the strong side
+  if (o.kind === 'john' || o.kind === 'gunner' || o.kind === 'flanker') {
+    ctx.save();
+    ctx.fillStyle = '#241a14';
+    rrect(ctx, -depth * 0.1, shoulder * 0.86, depth * 0.5, shoulder * 0.3, 2 * s);
+    ctx.fill();
+    ctx.fillStyle = '#3a2a1e';
+    ctx.fillRect(-depth * 0.06, shoulder * 0.9, depth * 0.42, shoulder * 0.08);
     ctx.restore();
   }
 
   // rim light along the light side (top-left in world space)
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = 0.26;
+  ctx.globalAlpha = 0.22;
   ctx.strokeStyle = o.rim ?? '#ffe9c0';
-  ctx.lineWidth = 2 * s;
+  ctx.lineWidth = 2.2 * s;
   ctx.beginPath();
-  ctx.ellipse(0, 0, depth, shoulder, 0, Math.PI * 0.85, Math.PI * 1.95);
+  ctx.ellipse(0, 0, depth, shoulder, 0, Math.PI * 0.86, Math.PI * 1.94);
   ctx.stroke();
   ctx.restore();
 
-  ctx.restore(); // body rotation
+  ctx.restore(); // body rotation + bob
 
-  // --- arms + gun (rotate to aim) ------------------------------------------
+  // ---------------------------------------------------------------------------
+  // near arm, gun, cuffs — on top of the torso, rotated to the aim
+  // ---------------------------------------------------------------------------
   ctx.save();
-  ctx.translate(kick, 0);
-  ctx.rotate(o.aim);
-
-  const armLen = r * 1.5;
-  const handX = armLen * (o.melee ? 1.15 : 0.92);
-  ctx.strokeStyle = o.suit.jacket;
-  ctx.lineCap = 'round';
-  ctx.lineWidth = r * 0.42;
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(r * 0.1, side * r * 0.62);
-    ctx.lineTo(handX, side * r * 0.2);
-    ctx.stroke();
-  }
-  // hands
-  ctx.fillStyle = o.suit.skin;
-  blob(ctx, handX, -r * 0.18, r * 0.2, r * 0.2, 0);
-  blob(ctx, handX, r * 0.18, r * 0.2, r * 0.2, 0);
+  const nearHandX = gripX;
+  const nearHandY = -r * (o.gun === 'none' || o.melee ? 0.4 : 0.06);
+  drawArm(
+    ctx,
+    r * 0.06, shoulder * 0.78,
+    nearHandX, nearHandY,
+    armW, sleeve, o.suit.skin, b.rolled,
+    r * (0.4 - o.firing * 0.16),
+  );
+  cuff(ctx, lerp(nearHandX, r * 0.06, 0.16), lerp(nearHandY, shoulder * 0.78, 0.16),
+    Math.atan2(nearHandY - shoulder * 0.78, nearHandX - r * 0.06), r * 0.2);
 
   if (o.gun !== 'none' && !o.melee) {
-    const gx = handX + r * 0.1;
-    ctx.fillStyle = '#22242b';
-    if (o.gun === 'shotgun') {
-      ctx.fillRect(gx - r * 0.2, -r * 0.16, r * 1.5, r * 0.32);
-      ctx.fillStyle = '#5b3a22';
-      ctx.fillRect(gx - r * 0.75, -r * 0.2, r * 0.7, r * 0.4);
-    } else if (o.gun === 'rifle') {
-      ctx.fillRect(gx - r * 0.35, -r * 0.14, r * 1.85, r * 0.28);
-      ctx.fillStyle = '#3a3d47';
-      ctx.fillRect(gx - r * 0.5, -r * 0.05, r * 0.7, r * 0.24);
-    } else if (o.gun === 'smg') {
-      ctx.fillRect(gx - r * 0.2, -r * 0.15, r * 1.15, r * 0.3);
-      ctx.fillRect(gx + r * 0.05, 0, r * 0.26, r * 0.55);
-    } else {
-      ctx.fillRect(gx - r * 0.12, -r * 0.14, r * 0.85, r * 0.28);
-      ctx.fillRect(gx - r * 0.05, -r * 0.02, r * 0.24, r * 0.46);
+    drawGun(ctx, o, r, gripX);
+    // hands over the gun, so the grip reads as held
+    ctx.fillStyle = o.suit.skin;
+    blob(ctx, nearHandX, nearHandY, r * 0.23, r * 0.21, 0);
+    if (o.gun !== 'pistol') {
+      blob(ctx, supportX, supportY, r * 0.22, r * 0.2, 0);
+      cuff(ctx, lerp(supportX, r * 0.06, 0.2), lerp(supportY, -shoulder * 0.78, 0.2),
+        Math.atan2(-shoulder * 0.78 - supportY, r * 0.06 - supportX), r * 0.19);
     }
-    // brass glint
-    ctx.fillStyle = 'rgba(232,181,74,0.75)';
-    ctx.fillRect(gx + r * 0.5, -r * 0.1, r * 0.3, r * 0.08);
+  } else if (o.melee) {
+    // the pistol whip: a fist, and the arm swung across
+    ctx.fillStyle = o.suit.skin;
+    blob(ctx, nearHandX, nearHandY, r * 0.28, r * 0.26, 0);
+    ctx.fillStyle = 'rgba(255,240,200,0.5)';
+    blob(ctx, nearHandX + r * 0.2, nearHandY, r * 0.12, r * 0.1, 0);
+  } else if (o.kind === 'rusher') {
+    // a knife, held low
+    ctx.save();
+    ctx.translate(nearHandX, nearHandY);
+    ctx.rotate(-0.5);
+    ctx.fillStyle = '#1b1d23';
+    rrect(ctx, -r * 0.1, -r * 0.08, r * 0.42, r * 0.16, r * 0.06);
+    ctx.fill();
+    ctx.fillStyle = '#c8ccd6';
+    ctx.beginPath();
+    ctx.moveTo(r * 0.3, -r * 0.1);
+    ctx.lineTo(r * 0.95, 0);
+    ctx.lineTo(r * 0.3, r * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = o.suit.skin;
+    blob(ctx, nearHandX, nearHandY, r * 0.22, r * 0.2, 0);
   }
-  ctx.restore();
+  ctx.restore(); // aim rotation
+  ctx.restore(); // the aim frame itself — the head and hat are drawn in body space
 
-  // --- head: smaller, and set back so the chest reads -----------------------
-  const hy = bob - r * 0.06;
+  // ---------------------------------------------------------------------------
+  // head — last, small, and set toward whatever he is looking at.
+  //
+  // Seen from above the face is a crescent, not a disc: hair covers the crown
+  // and the back, the face is a narrow strip of skin at the front edge, and a
+  // beard is the outer rim of that strip. Carving the face out of a full head
+  // of hair gets that right; arcs and pie slices do not.
+  // ---------------------------------------------------------------------------
+  const hy = bob - r * 0.04;
+  const hr = r * b.head;
   ctx.save();
-  ctx.translate(-Math.cos(o.face) * r * 0.2, -Math.sin(o.face) * r * 0.2 + hy);
-  // neck / collar shadow
-  ctx.fillStyle = 'rgba(10,10,14,0.5)';
-  blob(ctx, 0, 0, r * 0.46, r * 0.46, 0);
+  ctx.translate(-Math.cos(o.face) * r * 0.16, -Math.sin(o.face) * r * 0.16 + hy);
+
+  // the neck, and the shadow the jaw throws across the collar
+  ctx.fillStyle = 'rgba(8,9,13,0.5)';
+  blob(ctx, 0, 0, hr * 1.08, hr * 1.04, 0);
+
+  ctx.save();
+  ctx.rotate(o.face); // +x is now the way he is looking
+
+  // ears first, so the hair covers their roots
+  ctx.fillStyle = shade(o.suit.skin, -12);
+  for (const side of [-1, 1]) {
+    blob(ctx, -hr * 0.06, side * hr * 0.94, hr * 0.2, hr * 0.14, side * 0.3);
+  }
+
+  // the skull
+  const skull = () => {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, hr, hr * 0.94, 0, 0, Math.PI * 2);
+  };
+  skull();
   ctx.fillStyle = o.suit.skin;
-  blob(ctx, 0, 0, r * 0.54, r * 0.54, 0);
-  ctx.strokeStyle = 'rgba(8,8,12,0.6)';
-  ctx.lineWidth = 1.4 * s;
-  ctx.stroke();
-  // hair: a wedge over the back of the skull only
-  ctx.fillStyle = o.suit.hair;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.arc(0, 0, r * 0.58, o.face + Math.PI * 0.34, o.face + Math.PI * 1.66);
-  ctx.closePath();
   ctx.fill();
-  // beard / jaw shadow toward the aim
+
   ctx.save();
-  ctx.rotate(o.face);
-  ctx.globalAlpha = 0.4;
-  ctx.fillStyle = o.suit.hair;
-  blob(ctx, r * 0.34, 0, r * 0.2, r * 0.3, 0);
-  ctx.restore();
-  if (o.suit.hat === 'fedora' || o.suit.hat === 'cap') {
-    // Seen from above a hat is a disc — give it a rim so it doesn't merge into
-    // the jacket.
-    ctx.fillStyle = o.suit.hat === 'fedora' ? '#1c1e26' : shade(o.suit.accent, -10);
-    blob(ctx, 0, 0, r * 0.62, r * 0.62, 0);
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  skull();
+  ctx.clip();
+
+  if (b.hair !== 'bald') {
+    // hair over the whole crown, then the face carved back out of it
+    ctx.fillStyle = o.suit.hair;
+    ctx.fillRect(-hr * 1.1, -hr * 1.1, hr * 2.2, hr * 2.2);
+    const open = b.hair === 'slick' ? 0.86 : b.hair === 'wick' ? 1 : 0.94;
+    ctx.fillStyle = o.suit.skin;
+    ctx.beginPath();
+    ctx.ellipse(hr * 0.5 * open, 0, hr * 0.6 * open, hr * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // the hairline, so the two do not meet in a straight line
+    ctx.fillStyle = o.suit.hair;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(hr * 0.62 * open, side * hr * 0.5);
+      ctx.quadraticCurveTo(hr * 0.86, side * hr * 0.26, hr * 0.98, 0);
+      ctx.quadraticCurveTo(hr * 0.8, side * hr * 0.1, hr * 0.62 * open, side * hr * 0.28);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // a parting, and a highlight across the crown
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.lineWidth = 1.2 * s;
+    ctx.beginPath();
+    ctx.moveTo(-hr * 0.72, -hr * 0.22);
+    ctx.quadraticCurveTo(-hr * 0.1, -hr * 0.4, hr * 0.42, -hr * 0.3);
+    ctx.stroke();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = '#fff';
+    blob(ctx, -hr * 0.24, -hr * 0.36, hr * 0.46, hr * 0.2, -0.5);
+    ctx.restore();
+  } else {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = '#fff';
+    blob(ctx, -hr * 0.22, -hr * 0.26, hr * 0.5, hr * 0.34, -0.5);
+    ctx.restore();
+  }
+
+  // a beard is the rim of the face: jaw, chin and sideburns, hugging the front
+  if (b.beard) {
+    ctx.save();
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = shade(o.suit.hair, 8);
+    ctx.beginPath();
+    ctx.arc(0, 0, hr * 1.04, -1.24, 1.24);
+    ctx.ellipse(-hr * 0.42, 0, hr * 0.74, hr * 0.66, 0, 1.24, -1.24, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // the nose, barely — a shadow at the very front edge
+  ctx.fillStyle = 'rgba(120,74,52,0.4)';
+  blob(ctx, hr * 0.9, 0, hr * 0.16, hr * 0.12, 0);
+
+  ctx.restore(); // skull clip
+
+  // outline
+  skull();
+  ctx.strokeStyle = 'rgba(8,9,13,0.5)';
+  ctx.lineWidth = 1.2 * s;
+  ctx.stroke();
+
+  // an earpiece, on the ear
+  if (b.earpiece) {
+    ctx.fillStyle = '#15171d';
+    blob(ctx, -hr * 0.02, -hr * 0.98, hr * 0.2, hr * 0.15, 0.4);
+    ctx.fillStyle = 'rgba(232,181,74,0.85)';
+    blob(ctx, -hr * 0.02, -hr * 0.98, hr * 0.07, hr * 0.05, 0.4);
+  }
+
+  ctx.restore(); // the face rotation
+  ctx.restore(); // the head frame — the aim frame, so a hat rides the gaze
+
+  // hat last of all: from above it is a disc, so it needs a brim edge and a
+  // crown dent or it merges into the jacket. Fedoras are oval and the oval
+  // follows the gaze — a perfect circle reads as a hat seen flat on a table.
+  if (hat !== 'none') {
+    const fed = hat === 'fedora';
+    const tr = hr * (fed ? 1.42 : 1.28);
+    const cw = fed ? tr * 1.24 : tr;
+    const ch = fed ? tr * 0.94 : tr;
+    ctx.save();
+    ctx.rotate(o.face); // +x is the direction of the gaze
+
+    // the brim, with a lighter rim so it never merges into the shoulders
+    const brim = () => {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, cw, ch, 0, 0, Math.PI * 2);
+    };
+    brim();
+    ctx.fillStyle = fed ? '#15171d' : shade(o.suit.accent, -24);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
     ctx.lineWidth = 1.3 * s;
     ctx.stroke();
-    ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    blob(ctx, Math.cos(o.face) * r * 0.3, Math.sin(o.face) * r * 0.3, r * 0.3, r * 0.3, 0);
+
+    // the crown: raised toward the front of the hat, with a lengthwise dent
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(-tr * 0.06, 0, cw * 0.66, ch * 0.66, 0, 0, Math.PI * 2);
+    ctx.fillStyle = fed ? '#1d2028' : shade(o.suit.accent, -10);
+    ctx.fill();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath();
+    ctx.moveTo(-cw * 0.6, -ch * 0.05);
+    ctx.quadraticCurveTo(0, ch * 0.16, cw * 0.6, -ch * 0.05);
+    ctx.stroke();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = '#fff';
+    blob(ctx, -tr * 0.2, -ch * 0.34, cw * 0.4, ch * 0.16, -0.1);
+    ctx.restore();
+    ctx.restore();
+
+    // the band, sitting on the crown
+    ctx.strokeStyle = fed ? 'rgba(232,181,74,0.45)' : 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 2 * s;
+    ctx.beginPath();
+    ctx.ellipse(-tr * 0.06, 0, cw * 0.7, ch * 0.7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (hat === 'cap') {
+      // the peak, jutting out past the brim at the front
+      ctx.fillStyle = shade(o.suit.accent, -28);
+      ctx.beginPath();
+      ctx.moveTo(cw * 0.2, -ch * 0.62);
+      ctx.quadraticCurveTo(cw * 1.16, -ch * 0.5, cw * 1.1, 0);
+      ctx.quadraticCurveTo(cw * 1.16, ch * 0.5, cw * 0.2, ch * 0.62);
+      ctx.closePath();
+      ctx.fill();
+      // the button on top
+      ctx.fillStyle = shade(o.suit.accent, 10);
+      blob(ctx, -tr * 0.06, 0, tr * 0.1, tr * 0.1, 0);
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   if (o.flash && o.flash > 0) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = clamp(o.flash, 0, 1) * 0.85;
+    ctx.globalAlpha = clamp(o.flash, 0, 1) * 0.8;
     ctx.fillStyle = '#fff';
     blob(ctx, 0, bob, r * 0.95, r * 1.05, 0);
     ctx.restore();

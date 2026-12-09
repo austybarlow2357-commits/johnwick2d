@@ -495,6 +495,10 @@ export class Game {
     this.timeScale = damp(this.timeScale, scale, 18, dt);
     this.camera.setZoomBias((this.timeScale - 1) * 0.16);
     this.audio.slow = clamp((1 - this.timeScale) / 0.6, 0, 1);
+    // The score only gets its combat layer while the room is actually fighting.
+    this.audio.setIntensity(
+      this.state === 'playing' && this.enemies.some((e) => e.alive) ? 1 : 0.3,
+    );
 
     const sdt = dt * this.timeScale;
     this.runTime += sdt;
@@ -726,7 +730,10 @@ export class Game {
     this.fx.casing(p.x - Math.cos(p.aim) * 6, p.y - Math.sin(p.aim) * 6, p.aim + 1.4);
     this.camera.addShake(st.shake);
     this.camera.addPunch(st.recoil * 0.02);
-    this.audio.shot(st.sound as 'pistol' | 'smg' | 'shotgun' | 'rifle');
+    this.audio.shot(
+      st.sound as 'pistol' | 'smg' | 'shotgun' | 'rifle',
+      ws.mods.some((m) => attachmentById(m)?.id === 'supp'),
+    );
     p.vx -= Math.cos(p.aim) * st.knock * 0.5;
     p.vy -= Math.sin(p.aim) * st.knock * 0.5;
   }
@@ -773,6 +780,14 @@ export class Game {
   // --------------------------------------------------------------------------
   // enemies
   // --------------------------------------------------------------------------
+
+  /** Public only for the character review harness in tools/cast.js. */
+  spawnEnemyFor(kind: EnemyKind, x: number, y: number, face: number) {
+    this.spawnEnemy(kind, x, y);
+    const e = this.enemies[this.enemies.length - 1];
+    e.aim = face;
+    e.face = face;
+  }
 
   private spawnEnemy(kind: EnemyKind, x: number, y: number) {
     const def = ENEMIES[kind];
@@ -1562,6 +1577,7 @@ export class Game {
         drawHumanoid(ctx, {
           x: p.x, y: p.y, aim: p.aim, face: p.face, r: p.r,
           suit: JOHN, blood,
+          kind: 'john',
           gun: p.meleeT > 0 ? 'none' : (ws.def.sound === 'smg' ? 'smg' : ws.def.sound),
           firing: p.firing,
           walkPhase: p.walkPhase,
@@ -1569,6 +1585,10 @@ export class Game {
           flash: p.hitFlash,
           dead: p.alive ? 0 : 1,
           melee: p.meleeT > 0 ? 1 : 0,
+          reload: p.reloadT > 0 && p.reloadTotal > 0
+            ? clamp(1 - Math.abs(p.reloadT / p.reloadTotal - 0.5) * 2, 0, 1) : 0,
+          whip: p.meleeT > 0 ? clamp(p.meleeT / 0.22, 0, 1) : 0,
+          suppressed: ws.mods.some((m) => attachmentById(m)?.id === 'supp'),
           rim: '#ffe6b8',
         });
         if (p.iFrames > 0 && p.alive) {
@@ -1834,6 +1854,7 @@ export class Game {
       x: e.x, y: e.y, aim: e.aim, face: e.face, r: e.r,
       suit: e.suit,
       blood: clamp(1 - e.hp / e.maxHp, 0, 1) * 0.8,
+      kind: e.kind,
       gun: e.weapon,
       firing: e.state === 'telegraph' ? 0.4 : 0,
       walkPhase: time * 12 + e.id,

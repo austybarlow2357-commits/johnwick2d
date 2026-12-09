@@ -1,5 +1,5 @@
 import type { Biome, EnemyKind, Prop, Room, Wave } from './types.js';
-import { RNG } from '../core/math.js';
+import { RNG, clamp } from '../core/math.js';
 import { biomeForFloor, budgetFor, costOf, enemyPoolFor } from '../data/palette.js';
 import { makeFloorCanvas } from '../render/props.js';
 import { inSpawnZone, makeProp, overlapsAny } from './physics.js';
@@ -213,6 +213,29 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
     if (p.solid && inSpawnZone(p, cx, cy, 130)) {
       p.x += (p.x < cx ? -1 : 1) * 90;
       p.y += (p.y < cy ? -1 : 1) * 70;
+    }
+  }
+
+  // Keep the doorways walkable. A door you step into and find a table is the
+  // single most annoying error this game can make, so nothing solid lives in
+  // the threshold or the sixty pixels of approach in front of it.
+  const DOOR_IN: Record<string, [number, number]> = { n: [0, 1], s: [0, -1], w: [1, 0], e: [-1, 0] };
+  for (const p of props) {
+    if (!p.solid) continue;
+    for (const d of doors) {
+      const [nx, ny] = DOOR_IN[d.side];
+      const ax = d.x + nx * 60;
+      const ay = d.y + ny * 60;
+      const ox = Math.abs(p.x - ax) - (p.w / 2 + 46);
+      const oy = Math.abs(p.y - ay) - (p.h / 2 + 46);
+      if (ox > 0 || oy > 0) continue;
+      // Slide it along the wall, away from the doorway, until it is clear.
+      const tx = ny !== 0 ? 1 : 0;
+      const ty = nx !== 0 ? 1 : 0;
+      const dir = (p.x - ax) * tx + (p.y - ay) * ty >= 0 ? 1 : -1;
+      const need = (ox < 0 ? -ox : 0) + (oy < 0 ? -oy : 0) + 40;
+      p.x = clamp(p.x + dir * need * tx, 100, w - 100);
+      p.y = clamp(p.y + dir * need * ty, 100, h - 100);
     }
   }
 

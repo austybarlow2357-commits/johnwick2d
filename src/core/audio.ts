@@ -160,30 +160,43 @@ export class Audio {
 
   // ---- game sounds ---------------------------------------------------------
 
-  shot(kind: 'pistol' | 'smg' | 'shotgun' | 'rifle' | 'enemy' = 'pistol') {
+  shot(kind: 'pistol' | 'smg' | 'shotgun' | 'rifle' | 'enemy' = 'pistol', suppressed = false) {
     if (!this.ctx) return;
     // Throttle identical rapid fire so SMGs do not clip.
     if (kind === 'smg' && this.t - this.lastShotAt < 0.03) return;
     this.lastShotAt = this.t;
+    // A shot is three things: the crack of the supersonic shockwave, the body of
+    // the note in the room, and the boom in the chest. The suppressor kills the
+    // first and halves the others — that is why a supp gun feels quiet, not weak.
+    const k = suppressed ? 0.55 : 1;
+    const f = suppressed ? 0.62 : 1;
     switch (kind) {
       case 'pistol':
-        this.burst({ dur: 0.16, gain: 0.5, freq: 1500, q: 0.7, sweepTo: 320, send: 0.5 });
-        this.tone({ freq: 190, to: 60, dur: 0.12, gain: 0.35, type: 'square' });
+        if (!suppressed) this.burst({ dur: 0.03, gain: 0.3, type: 'highpass', freq: 3800, send: 0.2 });
+        this.burst({ dur: 0.15, gain: 0.46 * k, freq: 1200 * f, q: 0.7, sweepTo: 300 * f, send: 0.5 });
+        this.tone({ freq: 130 * f, to: 46, dur: 0.16, gain: 0.34 * k, type: 'sine' });
+        this.burst({ dur: 0.025, gain: 0.07, freq: 2600, q: 6, delay: 0.045 });
         break;
       case 'smg':
-        this.burst({ dur: 0.1, gain: 0.34, freq: 2100, q: 0.9, sweepTo: 500, send: 0.35 });
-        this.tone({ freq: 240, to: 90, dur: 0.07, gain: 0.2, type: 'square' });
+        if (!suppressed) this.burst({ dur: 0.022, gain: 0.2, type: 'highpass', freq: 4200, send: 0.15 });
+        this.burst({ dur: 0.09, gain: 0.3 * k, freq: 1700 * f, q: 0.9, sweepTo: 480 * f, send: 0.3 });
+        this.tone({ freq: 170 * f, to: 70, dur: 0.07, gain: 0.16 * k, type: 'sine' });
         break;
       case 'shotgun':
-        this.burst({ dur: 0.34, gain: 0.62, freq: 900, q: 0.5, sweepTo: 160, send: 0.7 });
-        this.tone({ freq: 120, to: 42, dur: 0.26, gain: 0.42, type: 'square' });
+        if (!suppressed) this.burst({ dur: 0.05, gain: 0.34, type: 'highpass', freq: 2800, send: 0.3 });
+        this.burst({ dur: 0.32, gain: 0.6 * k, freq: 800 * f, q: 0.5, sweepTo: 150 * f, send: 0.75 });
+        this.tone({ freq: 95 * f, to: 32, dur: 0.3, gain: 0.44 * k, type: 'sine' });
+        this.burst({ dur: 0.03, gain: 0.08, freq: 2200, q: 6, delay: 0.06 });
         break;
       case 'rifle':
-        this.burst({ dur: 0.26, gain: 0.55, freq: 2400, q: 0.6, sweepTo: 260, send: 0.6 });
-        this.tone({ freq: 150, to: 50, dur: 0.2, gain: 0.3, type: 'sawtooth' });
+        if (!suppressed) this.burst({ dur: 0.035, gain: 0.3, type: 'highpass', freq: 4800, send: 0.25 });
+        this.burst({ dur: 0.22, gain: 0.5 * k, freq: 2100 * f, q: 0.6, sweepTo: 260 * f, send: 0.6 });
+        this.tone({ freq: 120 * f, to: 42, dur: 0.22, gain: 0.32 * k, type: 'sine' });
+        this.burst({ dur: 0.025, gain: 0.07, freq: 2400, q: 6, delay: 0.05 });
         break;
       case 'enemy':
-        this.burst({ dur: 0.14, gain: 0.3, freq: 1250, q: 0.8, sweepTo: 380, send: 0.4 });
+        this.burst({ dur: 0.13, gain: 0.26 * k, freq: 950 * f, q: 0.8, sweepTo: 300 * f, send: 0.35 });
+        this.tone({ freq: 100 * f, to: 44, dur: 0.12, gain: 0.18 * k, type: 'sine' });
         break;
     }
   }
@@ -275,6 +288,17 @@ export class Audio {
   private nextNoteTime = 0;
   private step = 0;
   musicOn = true;
+  /** 0 = alone in the room, 1 = the room is fighting. Drives the combat layer. */
+  private intensity = 0.25;
+  private intensityTarget = 0.25;
+
+  setIntensity(v: number) {
+    this.intensityTarget = Math.max(0, Math.min(1, v));
+  }
+
+  private spb() {
+    return 60 / 76 / 4; // 76 bpm, sixteenth notes
+  }
 
   startMusic() {
     this.init();
@@ -294,12 +318,14 @@ export class Audio {
   private schedule() {
     const ctx = this.ctx;
     if (!ctx || !this.musicBus) return;
-    const spb = 60 / 96 / 4; // 96 bpm, 16th notes
+    const spb = this.spb();
     while (this.nextNoteTime < ctx.currentTime + 0.2) {
       this.playStep(this.step, this.nextNoteTime);
       this.nextNoteTime += spb;
       this.step = (this.step + 1) % 32;
     }
+    // Combat swells in and out slowly; a hard switch would read as a glitch.
+    this.intensity += (this.intensityTarget - this.intensity) * 0.04;
     // Bullet time: close the filter and duck.
     if (this.musicFilter) {
       this.musicFilter.frequency.setTargetAtTime(
@@ -308,81 +334,167 @@ export class Audio {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // the score. John Wick's music is not chiptune: it is a sparse minor piano
+  // ostinato over a slow string pad and a heartbeat. Three layers, and the
+  // third one only exists while the room is actually fighting.
+  // ---------------------------------------------------------------------------
+  private static readonly NOTES: Record<string, number> = {
+    D2: 73.42, A2: 110, Bb2: 116.54, D3: 146.83, F3: 174.61, G3: 196,
+    A3: 220, Bb3: 233.08, C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23,
+  };
+
   private playStep(step: number, t: number) {
     const ctx = this.ctx;
     if (!ctx || !this.musicBus) return;
     const bus = this.musicBus;
+    const N = Audio.NOTES;
+    const bar = step >= 16 ? 1 : 0;
+    const s = step % 16;
+    const inten = this.intensity;
 
-    // Kick on 1 and 3-ish.
-    if (step % 8 === 0 || step === 22) {
+    // --- the theme: six notes a bar, minor, repeating, never resolving.
+    const M1: [number, string][] = [[0, 'D3'], [3, 'A3'], [6, 'D4'], [8, 'F4'], [11, 'E4'], [14, 'A3']];
+    const M2: [number, string][] = [[0, 'Bb2'], [3, 'F3'], [6, 'Bb3'], [8, 'D4'], [11, 'C4'], [14, 'G3']];
+    const note = (bar ? M2 : M1).find((n) => n[0] === s);
+    if (note) this.piano(N[note[1]], t, 0.2);
+
+    // --- string pad: one chord per bar, slow attack, long reverb tail.
+    if (s === 0) {
+      const chord = bar ? [N.Bb2, N.F3, N.D4] : [N.D3, N.F3, N.A3];
+      const dur = 16 * this.spb();
+      for (const freq of chord) {
+        for (const det of [-6, 6]) {
+          const o = ctx.createOscillator();
+          o.type = 'sawtooth';
+          o.frequency.value = freq;
+          o.detune.value = det;
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 640;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.linearRampToValueAtTime(0.035, t + 1.1);
+          g.gain.setTargetAtTime(0.0001, t + dur * 0.8, 0.5);
+          o.connect(lp);
+          lp.connect(g);
+          g.connect(bus);
+          if (this.reverbSend) {
+            const w = ctx.createGain();
+            w.gain.value = 0.5;
+            g.connect(w);
+            w.connect(this.reverbSend);
+          }
+          o.start(t);
+          o.stop(t + dur + 1.4);
+        }
+      }
+      // The heartbeat. Two thumps, like a man counting his own pulse.
+      this.thump(t, 0.38);
+      this.thump(t + this.spb() * 4, 0.22);
+    }
+
+    // --- combat layer: rim taps and low plucks, only while blood is in play.
+    if (inten > 0.35) {
+      if (s % 4 === 2 && this.noise) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noise;
+        src.playbackRate.value = 1.4;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 2600;
+        bp.Q.value = 3;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.05 * inten, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(bus);
+        src.start(t);
+        src.stop(t + 0.06);
+      }
+      if (s === 4 || s === 12) {
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(s === 4 ? N.D2 : N.A2, t);
+        o.frequency.exponentialRampToValueAtTime(36, t + 0.3);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.17 * inten, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+        o.connect(g);
+        g.connect(bus);
+        o.start(t);
+        o.stop(t + 0.36);
+      }
+    }
+  }
+
+  /** One chest thump. The pulse of the whole score. */
+  private thump(t: number, gain: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus) return;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(62, t);
+    o.frequency.exponentialRampToValueAtTime(38, t + 0.18);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    o.connect(g);
+    g.connect(this.musicBus);
+    o.start(t);
+    o.stop(t + 0.32);
+  }
+
+  /**
+   * A felt piano: additive partials with independent decays, a hammer click at
+   * the front, and a lowpass so it sounds like wool hammers, not a sine wave.
+   */
+  private piano(f: number, t: number, gain: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus) return;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2600;
+    lp.connect(this.musicBus);
+    if (this.reverbSend) {
+      const w = ctx.createGain();
+      w.gain.value = 0.45;
+      lp.connect(w);
+      w.connect(this.reverbSend);
+    }
+    const partials: [number, number, number][] = [
+      [1, 1, 1.5], [2, 0.4, 0.9], [3, 0.14, 0.55], [4.1, 0.06, 0.35],
+    ];
+    for (const [mult, amp, dur] of partials) {
       const o = ctx.createOscillator();
-      const g = ctx.createGain();
       o.type = 'sine';
-      o.frequency.setValueAtTime(120, t);
-      o.frequency.exponentialRampToValueAtTime(38, t + 0.16);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.55, t + 0.006);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
-      o.connect(g);
-      g.connect(bus);
-      o.start(t);
-      o.stop(t + 0.3);
-    }
-    // Sub bass drone, minor.
-    if (step % 16 === 0) {
-      const notes = [55, 55, 49, 58];
-      const f = notes[(Math.floor(this.step / 32) + step / 16) % notes.length];
-      const o = ctx.createOscillator();
+      o.frequency.value = f * mult;
       const g = ctx.createGain();
-      o.type = 'sawtooth';
-      o.frequency.value = f;
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 240;
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.2, t + 0.05);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
-      o.connect(lp);
-      lp.connect(g);
-      g.connect(bus);
-      o.start(t);
-      o.stop(t + 1.7);
-    }
-    // Sparse bell arp — the "continental" flavour.
-    if (step % 8 === 3 || step === 19 || step === 27) {
-      const scale = [440, 523.25, 587.33, 659.25, 783.99, 880];
-      const f = scale[(step * 5) % scale.length];
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.075, t + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+      g.gain.linearRampToValueAtTime(gain * amp, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       o.connect(g);
-      g.connect(bus);
-      const s = ctx.createGain();
-      s.gain.value = 0.4;
-      g.connect(s);
-      if (this.reverbSend) s.connect(this.reverbSend);
+      g.connect(lp);
       o.start(t);
-      o.stop(t + 1);
+      o.stop(t + dur + 0.05);
     }
-    // Tick hat.
-    if (step % 4 === 2 && this.noise) {
+    if (this.noise) {
       const src = ctx.createBufferSource();
       src.buffer = this.noise;
       const hp = ctx.createBiquadFilter();
       hp.type = 'highpass';
-      hp.frequency.value = 7000;
+      hp.frequency.value = 4000;
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.06, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      g.gain.setValueAtTime(gain * 0.25, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.02);
       src.connect(hp);
       hp.connect(g);
-      g.connect(bus);
+      g.connect(lp);
       src.start(t);
-      src.stop(t + 0.06);
+      src.stop(t + 0.03);
     }
   }
 

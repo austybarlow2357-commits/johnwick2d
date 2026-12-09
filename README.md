@@ -142,5 +142,10 @@ process is `SIGKILL`ed at the end so it can never hang.
   plus an additive bloom pass. Both are clipped to the visible slice of the room, and
   bloom uses cached radial sprites rather than per-frame gradients. Fill rate is the
   budget; that's what keeps it smooth with 15 enemies and a screen full of tracers.
-- **Music** is a 96bpm scheduler over the same audio graph as the SFX, so bullet time
-  can duck and detune it for free.
+- **Music** is a score, not a loop: a sparse minor piano ostinato over a slow string
+  pad and a heartbeat pulse, at 76bpm, scheduled over the same audio graph as the SFX.
+  A combat layer (rim taps, low plucks) swells in only while the room is fighting, and
+  bullet time ducks and lowpasses the whole graph for free.
+- **Gunshots** are three layers each — the supersonic crack, the body of the note in
+  the room, and the boom in the chest — plus a mechanical click. The suppressor kills
+  the crack and halves the rest, which is why a suppressed gun feels quiet, not weak.
