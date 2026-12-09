@@ -161,3 +161,10 @@ npm run build:single   # writes BABA-YAGA.html (everything inlined)
 Email it, drop it on a USB stick, or open it straight from
 Downloads — it runs from `file://` with zero network. Gamepad works too
 (USB or Bluetooth) on top of keyboard+mouse.
+
+## Play it online
+
+**https://austybarlow2357-commits.github.io/johnwick2d/**
+
+Every push to `main` rebuilds and redeploys the site automatically
+(see `.github/workflows/deploy.yml`).
