@@ -42,11 +42,12 @@ npm run shot      # a screenshot over CDP, for checking the look
 | Move | `WASD` / arrows | left stick |
 | Aim | mouse | right stick |
 | Fire | hold left mouse | `RT` |
-| Pistol whip | right mouse / `F` | `X` |
-| Knee slide (i-frames) | `Shift` / `Space` | `LB` |
-| Reload | `R` | `B` |
+| Pistol whip | right mouse / `F` | `LT` |
+| Knee slide (i-frames) | `Shift` / `Space` | `A` |
+| Reload | `R` | `X` |
 | Swap gun | `Q` | `Y` |
-| Focus (bullet time) | hold `E` | hold `LT` |
+| Pick up gun | `G` | `RB` |
+| Focus (bullet time) | hold `E` | hold `B` |
 | Pause | `Esc` / `P` | `Start` |
 | Mute | `M` | — |
 | Difficulty | `1` `2` `3` on the title screen | — |

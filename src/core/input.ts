@@ -1,6 +1,6 @@
 /** Keyboard / mouse / gamepad → abstract actions. Touch gets a virtual stick. */
 
-export type Btn = 'fire' | 'melee' | 'dash' | 'reload' | 'swap' | 'focus' | 'pause' | 'mute';
+export type Btn = 'fire' | 'melee' | 'dash' | 'reload' | 'swap' | 'focus' | 'pause' | 'mute' | 'pickup';
 
 const KEYMAP: Record<Btn, string[]> = {
   fire: ['Mouse0'],
@@ -11,6 +11,7 @@ const KEYMAP: Record<Btn, string[]> = {
   focus: ['KeyE'],
   pause: ['Escape', 'KeyP'],
   mute: ['KeyM'],
+  pickup: ['KeyG'],
 };
 
 const MOVE_KEYS = new Set([
@@ -224,6 +225,7 @@ export class Input {
       case 'dash': return pad.aPressed;
       case 'reload': return pad.xPressed;
       case 'swap': return pad.yPressed;
+      case 'pickup': return pad.rbPressed;
       default: return false;
     }
   }
@@ -236,9 +238,9 @@ export class Input {
   private padState: {
     lx: number; ly: number; rt: number; lt: number;
     a: boolean; b: boolean; x: boolean; y: boolean;
-    aPressed: boolean; xPressed: boolean; yPressed: boolean;
+    aPressed: boolean; xPressed: boolean; yPressed: boolean; bPressed: boolean; rbPressed: boolean;
   } | null = null;
-  private padPrev = { a: false, x: false, y: false };
+  private padPrev = { a: false, x: false, y: false, b: false, rb: false };
 
   private pad() {
     const nav = navigator as Navigator & { getGamepads?: () => (Gamepad | null)[] };
@@ -252,17 +254,21 @@ export class Input {
     const a = !!p.buttons[0]?.pressed;
     const x = !!p.buttons[2]?.pressed;
     const y = !!p.buttons[3]?.pressed;
+    const b = !!p.buttons[1]?.pressed;
+    const rb = !!p.buttons[5]?.pressed;
     this.padState = {
       lx: p.axes[0] ?? 0,
       ly: p.axes[1] ?? 0,
       rt: p.buttons[7]?.value ?? 0,
       lt: p.buttons[6]?.value ?? 0,
-      a, b: !!p.buttons[1]?.pressed, x, y,
+      a, b, x, y,
       aPressed: a && !this.padPrev.a,
       xPressed: x && !this.padPrev.x,
       yPressed: y && !this.padPrev.y,
+      bPressed: b && !this.padPrev.b,
+      rbPressed: rb && !this.padPrev.rb,
     };
-    this.padPrev = { a, x, y };
+    this.padPrev = { a, x, y, b, rb };
     return this.padState;
   }
 

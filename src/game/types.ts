@@ -103,7 +103,7 @@ export interface Bullet {
   trail: number;
 }
 
-export type PickupKind = 'coin' | 'ammo' | 'health' | 'weapon' | 'mod' | 'gear';
+export type PickupKind = 'ammo' | 'health' | 'weapon' | 'mod' | 'gear';
 
 export interface Pickup {
   kind: PickupKind;

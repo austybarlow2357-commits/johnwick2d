@@ -88,6 +88,8 @@ export class Game {
   enemies: Enemy[] = [];
   bullets: Bullet[] = [];
   pickups: Pickup[] = [];
+  /** The gun on the floor that G would pick up, if the player is standing on it. */
+  armedGun: Pickup | null = null;
   mods: Mods = { speed: 1, dashCd: 1, comboWindow: 1, focusMax: 1, iframes: 1 };
   /** Everything found this run, for the end-of-run card. */
   kit: { guns: string[]; mods: string[]; gear: string[] } = { guns: [], mods: [], gear: [] };
@@ -103,7 +105,6 @@ export class Game {
   daisy = { x: 0, y: 0, face: 0, barkCd: 6, t: 0 };
 
   score = 0;
-  coins = 0;
   kills = 0;
   combo = 0;
   comboT = 0;
@@ -207,7 +208,6 @@ export class Game {
     this.seedText = formatSeed(this.seed);
     this.roomIndex = 0;
     this.score = 0;
-    this.coins = 0;
     this.kills = 0;
     this.combo = 0;
     this.comboT = 0;
@@ -420,7 +420,6 @@ export class Game {
     const gear = gearFor(idx, rand, this.kit.gear);
     if (gear && rand() < 0.7) this.dropPickup(spot(2).x, spot(2).y, 'gear', undefined, undefined, undefined, gear);
 
-    for (let i = 0; i < 4; i++) this.dropPickup(spot(3 + i).x, spot(3 + i).y, 'coin');
     if (rand() < 0.6) this.dropPickup(spot(5).x, spot(5).y, 'ammo');
   }
 
@@ -1120,8 +1119,6 @@ export class Game {
     }
 
     // Drops. The men leave their guns; the heavy ones leave fitted ones.
-    const drops = e.isBoss ? 8 : 1 + (Math.random() < 0.35 ? 1 : 0);
-    for (let i = 0; i < drops; i++) this.dropPickup(e.x, e.y, 'coin');
     if (Math.random() < (e.isBoss ? 1 : 0.34)) this.dropPickup(e.x, e.y, 'ammo');
     if (Math.random() < (e.isBoss ? 1 : 0.07)) this.dropPickup(e.x, e.y, 'health');
     const gunChance = e.isBoss ? 1 : e.kind === 'rusher' ? 0.04 : 0.16;
@@ -1151,12 +1148,17 @@ export class Game {
       weaponId,
       mods,
       gearId,
-      value: kind === 'coin' ? 25 : kind === 'ammo' ? 1 : kind === 'health' ? 22 : 150,
+      value: kind === 'ammo' ? 1 : kind === 'health' ? 22 : 150,
     });
   }
 
   private updatePickups(dt: number) {
     const p = this.player;
+    // Guns are not vacuumed up. They sit on the floor with a prompt until you
+    // press G — otherwise a full inventory swaps the same gun back and forth
+    // forever, one drop per frame.
+    this.armedGun = null;
+    let armedD = 1e9;
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const k = this.pickups[i];
       k.t += dt;
@@ -1172,21 +1174,29 @@ export class Game {
       k.vy = damp(k.vy, 0, 3, dt);
       k.x += k.vx * dt;
       k.y += k.vy * dt;
+      if (k.kind === 'weapon') {
+        if (d < 64 && d < armedD) {
+          armedD = d;
+          this.armedGun = k;
+        }
+        continue;
+      }
       if (d < p.r + 14) {
         this.pickups.splice(i, 1);
         this.collect(k);
       }
+    }
+    if (this.armedGun && this.input.btnPressed('pickup')) {
+      const i = this.pickups.indexOf(this.armedGun);
+      if (i >= 0) this.pickups.splice(i, 1);
+      this.collect(this.armedGun);
+      this.armedGun = null;
     }
   }
 
   private collect(k: Pickup) {
     const p = this.player;
     switch (k.kind) {
-      case 'coin':
-        this.coins++;
-        this.score += 25;
-        this.audio.coin();
-        break;
       case 'ammo': {
         for (const ws of p.weapons) ws.reserve = Math.min(ws.def.reserveMax, ws.reserve + Math.round(ws.def.reserveMax * 0.28));
         this.fx.text(p.x, p.y - 34, 'AMMO', '#e8b54a', 14);
@@ -1478,7 +1488,6 @@ export class Game {
       this.audio.clear();
       this.grade = { letter: this.gradeForRoom(), t: 3 };
       this.banner = { title: 'ROOM CLEAR', sub: this.room.name, t: 1.6, max: 1.6 };
-      for (let i = 0; i < 6; i++) this.dropPickup(this.player.x + (Math.random() - 0.5) * 60, this.player.y + (Math.random() - 0.5) * 60, 'coin');
       // Top up mags between rooms.
       for (const ws of this.player.weapons) {
         ws.reserve = Math.min(ws.def.reserveMax, ws.reserve + Math.round(ws.def.reserveMax * 0.3));
@@ -1685,17 +1694,7 @@ export class Game {
       ctx.stroke();
       ctx.restore();
     }
-    if (k.kind === 'coin') {
-      ctx.fillStyle = '#e8b54a';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 6.5, 6.5, 0, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#fff0b8';
-      ctx.beginPath();
-      ctx.ellipse(-1.5, -1.5, 2.4, 2.4, 0, 0, TAU);
-      ctx.fill();
-      this.glows.push({ x: k.x, y: k.y, r: 40, color: '#e8b54a', a: 0.25 });
-    } else if (k.kind === 'ammo') {
+    if (k.kind === 'ammo') {
       ctx.fillStyle = '#3a3d47';
       roundRect(ctx, -7, -5, 14, 10, 2);
       ctx.fill();
@@ -1738,9 +1737,21 @@ export class Game {
       }
       ctx.restore();
       if (def) {
-        this.text(ctx, def.name, k.x, k.y - 26, {
-          size: 10, color: '#f2d98a', align: 'center', spacing: '2px', alpha: 0.8,
-        });
+        // Screen-constant labels: divide by the camera zoom so a prompt is the
+        // same size whether you are across the room or standing on the gun.
+        const z = this.camera.zoom || 1;
+        const armed = k === this.armedGun;
+        this.text(
+          ctx,
+          armed ? `[G]  ${def.name}` : def.name,
+          0, -26 / z - bob,
+          { size: (armed ? 12 : 10) / z, color: '#f2d98a', align: 'center', spacing: `${1.5 / z}px`, alpha: armed ? 1 : 0.8 },
+        );
+        if (armed && this.player.weapons.length >= 2) {
+          this.text(ctx, 'SWAPS YOUR CURRENT', 0, -13 / z - bob, {
+            size: 9 / z, color: '#9aa0ad', align: 'center', spacing: `${1.5 / z}px`,
+          });
+        }
       }
     } else if (k.kind === 'mod') {
       // A parts box: an open crate with something machined in it.
@@ -2037,7 +2048,7 @@ export class Game {
 
     // --- top right: score / combo ---
     this.text(ctx, String(this.score).padStart(6, '0'), this.vw - 26, 46, { size: 26, color: '#f2d98a', align: 'right', spacing: '2px' });
-    this.text(ctx, `COINS ${this.coins}   BEST ${this.best}`, this.vw - 26, 68, { size: 12, color: '#9aa0ad', align: 'right', spacing: '1px' });
+    this.text(ctx, `BEST ${this.best}`, this.vw - 26, 68, { size: 12, color: '#9aa0ad', align: 'right', spacing: '1px' });
 
     if (this.combo > 1 && this.comboT > 0) {
       const k = clamp(this.comboT / (2.5 * this.mods.comboWindow), 0, 1);
@@ -2270,6 +2281,7 @@ export class Game {
       ['KNEE SLIDE (I-FRAMES)', 'SHIFT / SPACE'],
       ['RELOAD', 'R'],
       ['SWAP GUN', 'Q'],
+      ['PICK UP GUN', 'G'],
       ['FOCUS (BULLET TIME)', 'HOLD E'],
       ['PAUSE', 'ESC'],
     ];
@@ -2326,7 +2338,6 @@ export class Game {
       ['ROOMS CLEARED', String(this.roomsCleared)],
       ['KILLS', String(this.kills)],
       ['BEST GUN KATA', `×${this.bestCombo}`],
-      ['COINS', String(this.coins)],
       ['TIME', `${Math.floor(this.runTime / 60)}:${String(Math.floor(this.runTime % 60)).padStart(2, '0')}`],
     ];
     rows.forEach(([label, val], i) => {
