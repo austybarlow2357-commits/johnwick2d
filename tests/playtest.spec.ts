@@ -370,7 +370,8 @@ test('the title menu has real buttons: THE RUN for 2D, THE JOB for 3D', async ({
   expect((await snap(page)).state).toBe('title');
   await page.screenshot({ path: 'shots/pw-title-buttons.png' });
 
-  // Click THE JOB — straight into the 3D tower.
+  // Click THE JOB — it walks over to the Unity build when there is one,
+  // and falls back to the three.js tower when there is not.
   const job = await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
@@ -378,7 +379,11 @@ test('the title menu has real buttons: THE RUN for 2D, THE JOB for 3D', async ({
     return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
   });
   await page.mouse.click(job.x, job.y);
-  await expect.poll(async () => (await snap(page)).state).toBe('snipe');
+  const atUnity = await page
+    .waitForURL('**/unity/**', { timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!atUnity) await expect.poll(async () => (await snap(page)).state).toBe('snipe');
 
   // And back again: THE RUN starts the shooter.
   await page.goto('/');

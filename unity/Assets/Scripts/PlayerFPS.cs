@@ -1,0 +1,83 @@
+using UnityEngine;
+
+/// <summary>
+/// First person, on foot, inside the building. WASD against the yaw, mouse
+/// for the eyes, Shift for the dash — the same contract the 2D run keeps.
+/// The camera rides the head; the body is a circle against the walls.
+/// </summary>
+public class PlayerFPS : MonoBehaviour
+{
+  public const float Eye = 6.2f;
+  public const float Radius = 1.7f;
+
+  public Camera cam;
+  public Rooms rooms;
+
+  public Vector3 pos;
+  public float yaw = 90f, pitch;
+  public int hp = 6, maxHp = 6;
+  public float hurtT, invulnT, dashT, dashCd, bobT;
+  Vector2 dashDir;
+
+  public void Update0(float dt, bool active)
+  {
+    if (active)
+    {
+      yaw += Input.mousePositionDelta.x * 0.11f;
+      pitch = Mathf.Clamp(pitch - Input.mousePositionDelta.y * 0.11f, -78f, 78f);
+    }
+
+    Vector2 dir = Vector2.zero;
+    if (active)
+    {
+      float f = (Input.GetKey(KeyCode.W) ? 1 : 0) - (Input.GetKey(KeyCode.S) ? 1 : 0);
+      float s = (Input.GetKey(KeyCode.D) ? 1 : 0) - (Input.GetKey(KeyCode.A) ? 1 : 0);
+      if (f != 0 || s != 0)
+      {
+        Vector2 wish = new Vector2(s, f).normalized;
+        float sy = Mathf.Sin(yaw * Mathf.Deg2Rad), cy = Mathf.Cos(yaw * Mathf.Deg2Rad);
+        // forward = (sin, cos), right = (cos, -sin) in (x, z)
+        dir = new Vector2(wish.y * sy + wish.x * cy, wish.y * cy - wish.x * sy);
+      }
+      if (Input.GetKeyDown(KeyCode.LeftShift) && dashCd <= 0 && dir.sqrMagnitude > 0.01f)
+      {
+        dashT = 0.16f;
+        dashCd = 1.15f;
+        dashDir = dir;
+      }
+    }
+    dashCd = Mathf.Max(0, dashCd - dt);
+    invulnT = Mathf.Max(0, invulnT - dt);
+    hurtT = Mathf.Max(0, hurtT - dt);
+
+    Vector2 move = dir;
+    float speed = 24f;
+    if (dashT > 0)
+    {
+      move = dashDir;
+      speed = 62f;
+      dashT -= dt;
+    }
+    bool walking = move.sqrMagnitude > 0.0001f;
+    if (walking)
+    {
+      pos.x += move.x * speed * dt;
+      pos.z += move.y * speed * dt;
+      bobT += dt * (dashT > 0 ? 19f : 10f);
+    }
+    pos = Collide.Resolve(pos, Radius, rooms.colliders);
+
+    float bob = walking ? Mathf.Sin(bobT) * 0.14f : 0;
+    cam.transform.SetPositionAndRotation(
+      new Vector3(pos.x, Eye + bob, pos.z),
+      Quaternion.Euler(pitch, yaw, 0));
+  }
+
+  public void Hurt(int n)
+  {
+    if (invulnT > 0) return;
+    hp -= n;
+    invulnT = 0.9f;
+    hurtT = 0.35f;
+  }
+}

@@ -7,3 +7,11 @@ shots
 
 test-results
 playwright-report
+unity/Library
+unity/Logs
+unity/Temp
+unity/obj
+unity/Build
+unity/.vs
+unity/Modules
+unity/UserSettings

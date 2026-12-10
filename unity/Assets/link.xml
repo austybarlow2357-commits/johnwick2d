@@ -1,0 +1,9 @@
+<!--
+  The managed linker strips types nothing in the build references, and the
+  runtime-created primitives (JobGame's hosts, Daisy, the rifle) need the
+  collider types at play time. Keep them.
+-->
+<linker>
+  <assembly fullname="UnityEngine.PhysicsModule" preserve="all" />
+  <assembly fullname="UnityEngine.CoreModule" preserve="all" />
+</linker>

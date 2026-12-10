@@ -382,7 +382,14 @@ export class Game {
     this.menuIndex = pick;
     this.audio.ui();
     if (pick === 1) {
-      this.startSnipe();
+      // THE JOB lives in Unity when it is built; the three.js tower otherwise.
+      fetch('./unity/', { method: 'HEAD' })
+        .then((r) => {
+          if (r.ok) window.location.href = './unity/';
+          else this.startSnipe();
+        })
+        .catch(() => this.startSnipe());
+      return;
     } else {
       this.state = 'playing';
       this.audio.resume();
@@ -3087,6 +3094,20 @@ export class Game {
     const ws = p.weapons[p.slot];
     const cap = weaponStats(ws).mag;
 
+    // --- readability scrims: marble floors are bright, HUD text is thin ---
+    ctx.save();
+    const sgB = ctx.createLinearGradient(0, this.vh - 190, 0, this.vh);
+    sgB.addColorStop(0, 'rgba(10,10,14,0)');
+    sgB.addColorStop(1, 'rgba(10,10,14,0.36)');
+    ctx.fillStyle = sgB;
+    ctx.fillRect(0, this.vh - 190, this.vw, 190);
+    const sgT = ctx.createLinearGradient(0, 0, 0, 120);
+    sgT.addColorStop(0, 'rgba(10,10,14,0.3)');
+    sgT.addColorStop(1, 'rgba(10,10,14,0)');
+    ctx.fillStyle = sgT;
+    ctx.fillRect(0, 0, this.vw, 120);
+    ctx.restore();
+
     // --- top left: room info ---
     this.text(ctx, `FLOOR ${this.room.floor} · ROOM ${this.roomIndex + 1}`, 26, 40, { size: 13, color: '#9aa0ad', spacing: '2px' });
     this.text(ctx, this.room.name, 26, 62, { size: 17, color: '#e8e6df', spacing: '1px' });
@@ -3365,7 +3386,7 @@ export class Game {
   }
 
   private drawTitle(ctx: CanvasRenderingContext2D) {
-    this.veil(ctx, 0.74);
+    this.veil(ctx, 0.62);
     const t = this.titleT;
     const cx = this.vw / 2;
 

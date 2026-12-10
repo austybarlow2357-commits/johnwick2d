@@ -1,0 +1,333 @@
+using System.Collections.Generic;
+using System.Text;
+using UnityEngine;
+
+/// <summary>
+/// THE JOB, in Unity: five waves of hosts through the doors of three rooms
+/// you can walk, Daisy doing her rounds inside, the rifle with one in the
+/// chamber — and the ledger on the end screen that counts your kills and
+/// her kills separately. One MonoBehaviour; the build script puts it in a
+/// scene and everything else assembles itself.
+/// </summary>
+public class JobGame : MonoBehaviour
+{
+  public static string phase = "intro";
+  public static bool locked;
+
+  public Rooms rooms;
+  public PlayerFPS player;
+  public Rifle rifle;
+  public Daisy daisy;
+  public Hud hud;
+  public readonly List<Host> hosts = new List<Host>();
+
+  public int wave, kills, daisyKills, score, combo, maxCombo;
+  public float comboT, introT, gapT, spawnT, flickT;
+  public string best = "0";
+
+  readonly List<Host.Kind> spawnQueue = new List<Host.Kind>();
+  bool lobbyFirst;
+  class Dec { public GameObject go; public float t; }
+  readonly List<Dec> decals = new List<Dec>();
+  readonly StringBuilder sb = new StringBuilder(256);
+
+  public int playerRoom { get { return Rooms.RoomOf(player.pos.x); } }
+
+  void Awake()
+  {
+    rooms = new Rooms().Build(1337);
+
+    var camGo = new GameObject("cam");
+    camGo.tag = "MainCamera";
+    var cam = camGo.AddComponent<Camera>();
+    cam.nearClipPlane = 0.1f;
+    cam.farClipPlane = 600;
+    cam.fieldOfView = 74;
+    cam.backgroundColor = Rooms.Hex("#0a0c14");
+    cam.clearFlags = CameraClearFlags.SolidColor;
+
+    player = camGo.AddComponent<PlayerFPS>();
+    player.cam = cam;
+    player.rooms = rooms;
+    player.pos = new Vector3(Rooms.RoomCenterX(0), PlayerFPS.Eye, Rooms.D * 0.5f);
+    player.yaw = 90;
+    player.pitch = 0;
+    player.hp = player.maxHp = 6;
+    // The camera starts on the head — the intro banner plays over the lobby.
+    player.cam.transform.SetPositionAndRotation(
+      new Vector3(player.pos.x, PlayerFPS.Eye, player.pos.z),
+      Quaternion.Euler(0, 90, 0));
+
+    rifle = new GameObject("rifle").AddComponent<Rifle>();
+    rifle.player = player;
+    rifle.game = this;
+    rifle.rooms = rooms;
+
+    daisy = new GameObject("daisy").AddComponent<Daisy>();
+    daisy.rooms = rooms;
+    daisy.game = this;
+    daisy.Setup();
+
+    hud = new GameObject("hudroot").AddComponent<Hud>();
+    hud.Build();
+
+    best = Bridge.Load("jobBest");
+    if (string.IsNullOrEmpty(best)) best = "0";
+
+    phase = "intro";
+    introT = 2.4f;
+    wave = 0;
+    hud.Banner("THE JOB", "five waves — walk the rooms — daisy is inside");
+  }
+
+  void Update()
+  {
+    float dt = Mathf.Min(Time.deltaTime, 0.05f);
+    locked = Screen.lockCursor;
+    if (!locked && Input.GetMouseButtonDown(0)) Screen.lockCursor = true;
+
+    hud.Flash(player != null ? player.hurtT / 0.35f * 0.4f : 0);
+    hud.ShowResume(phase == "play" && !locked);
+    hud.Tick(dt);
+
+    flickT += dt;
+    for (int i = 0; i < rooms.lamps.Count; i++)
+      rooms.lamps[i].intensity = rooms.lampBase[i] * (0.94f + 0.06f * Mathf.Sin(flickT * 11 + i * 2.1f));
+
+    for (int i = decals.Count - 1; i >= 0; i--)
+    {
+      var d = decals[i];
+      d.t += dt;
+      if (d.t > 6) { Destroy(d.go); decals.RemoveAt(i); }
+      else if (d.t > 5) d.go.transform.localScale = new Vector3(4 * (6 - d.t), 0.12f, 4 * (6 - d.t));
+    }
+
+    if (phase == "intro")
+    {
+      introT -= dt;
+      if (introT <= 0) { phase = "play"; StartWave(0); }
+    }
+    else if (phase == "play")
+    {
+      player.Update0(dt, locked);
+      rifle.Update0(dt);
+      daisy.Update0(dt);
+      for (int i = hosts.Count - 1; i >= 0; i--) hosts[i].Update0(dt);
+
+      if (Input.GetMouseButtonDown(0) && locked) rifle.TryFire();
+      if (Input.GetKeyDown(KeyCode.R)) rifle.Reload();
+
+      if (spawnQueue.Count > 0)
+      {
+        spawnT -= dt;
+        if (spawnT <= 0) { SpawnNext(); spawnT = 0.85f; }
+      }
+      else if (AllDown())
+      {
+        gapT -= dt;
+        if (gapT <= 0)
+        {
+          if (wave >= 4) End("JOB COMPLETE");
+          else
+          {
+            score += 250;
+            player.hp = Mathf.Min(player.maxHp, player.hp + 1);
+            hud.Banner("WAVE " + (wave + 1) + " CLEAR", "+250 — the suit mends itself");
+            StartWave(wave + 1);
+          }
+          gapT = 1.6f;
+        }
+      }
+
+      comboT -= dt;
+      if (comboT <= 0) combo = 0;
+      if (player.hp <= 0) End("YOU WENT DOWN");
+    }
+    else if (phase == "over")
+    {
+      if (Input.GetKeyDown(KeyCode.R)) ReloadPage();
+    }
+
+    if (Input.GetKeyDown(KeyCode.Q) && !locked) Back();
+
+    hud.SetHp(Mathf.Max(0, player.hp));
+    hud.SetMag(rifle.mag, rifle.reloadT > 0);
+    hud.SetLedger(score, best, wave + 1, kills, combo);
+    Publish();
+  }
+
+  bool AllDown()
+  {
+    foreach (var h in hosts) if (h.alive) return false;
+    return true;
+  }
+
+  void Back()
+  {
+#if UNITY_WEBGL
+    Application.ExternalEval("location.href='../'");
+#else
+    Debug.Log("back to the lobby");
+#endif
+  }
+
+  void ReloadPage()
+  {
+#if UNITY_WEBGL
+    Application.ExternalEval("location.reload()");
+#else
+    UnityEngine.SceneManagement.SceneManager.LoadScene(0);
+#endif
+  }
+
+  void StartWave(int w)
+  {
+    wave = w;
+    int n = new[] { 4, 5, 6, 8, 10 }[w];
+    spawnQueue.Clear();
+    for (int i = 0; i < n; i++)
+    {
+      Host.Kind k;
+      if (w == 0) k = Host.Kind.Rusher;
+      else if (w == 1) k = i % 4 == 3 ? Host.Kind.Gunner : Host.Kind.Rusher;
+      else if (w == 2) k = i % 5 == 4 ? Host.Kind.Brute : (i % 3 == 2 ? Host.Kind.Gunner : Host.Kind.Rusher);
+      else k = i % 6 == 5 ? Host.Kind.Brute : (i % 3 == 1 ? Host.Kind.Gunner : Host.Kind.Rusher);
+      spawnQueue.Add(k);
+    }
+    spawnT = 0.4f;
+    gapT = 1.6f;
+    lobbyFirst = true;
+    if (w > 0)
+      hud.Banner("WAVE " + (w + 1) + " / 5", w >= 3 ? "they are not asking twice" : "more coming through the doors");
+  }
+
+  void SpawnNext()
+  {
+    var k = spawnQueue[0];
+    spawnQueue.RemoveAt(0);
+    // The first host of every wave is already inside; the rest come in off
+    // the street through the doors.
+    var sp = lobbyFirst
+      ? rooms.lobbySpawn
+      : rooms.spawns[Random.Range(0, rooms.spawns.Count)] + Vector3.back * 10;
+    lobbyFirst = false;
+    var go = new GameObject("host");
+    var h = go.AddComponent<Host>();
+    h.player = player;
+    h.rooms = rooms;
+    h.game = this;
+    h.Setup(k, sp, Random.Range(0, 99));
+    hosts.Add(h);
+  }
+
+  public void KillHost(Host h, bool daisyHit)
+  {
+    if (daisyHit)
+    {
+      daisyKills++;
+      score += 60;
+    }
+    else
+    {
+      combo++;
+      comboT = 2.5f;
+      maxCombo = Mathf.Max(maxCombo, combo);
+      score += 100 * Mathf.Min(combo, 8);
+      kills++;
+    }
+    // Bank the ledger now: a run cut short by a page reload still counts.
+    int b2;
+    int.TryParse(best, out b2);
+    if (score > b2)
+    {
+      best = score.ToString();
+      Bridge.Store("jobBest", best);
+      Bridge.Store("jobBestLatest", best);
+    }
+  }
+
+  public void Decal(Vector3 p)
+  {
+    var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+    go.transform.position = new Vector3(p.x, 0.32f, p.z);
+    go.transform.localScale = new Vector3(4, 0.12f, 4);
+    go.GetComponent<MeshRenderer>().sharedMaterial = Rooms.Mat(Rooms.Hex("#4a1218"));
+    Destroy(go.GetComponent<Collider>());
+    decals.Add(new Dec { go = go, t = 0 });
+  }
+
+  void End(string title)
+  {
+    phase = "over";
+    int total = score;
+    int b;
+    int.TryParse(best, out b);
+    if (total > b) { best = total.ToString(); Bridge.Store("jobBest", best); }
+    // The page reads jobBest directly too (the specs probe it after reload).
+    Bridge.Store("jobBestLatest", best);
+    hud.End(title,
+      "SCORE " + score + "\nBEST " + best + "\nWAVES " + (wave + 1) + " / 5"
+      + "\nYOUR KILLS " + kills + "\nDAISY'S KILLS " + daisyKills
+      + "\nBEST GUN KATA ×" + Mathf.Max(1, maxCombo),
+      "Q — THE LOBBY  ·  R — RUN IT AGAIN");
+  }
+
+  void Publish()
+  {
+    sb.Length = 0;
+    sb.Append("{\"phase\":\"").Append(phase).Append("\",\"locked\":").Append(locked ? "true" : "false");
+    sb.Append(",\"wave\":").Append(wave + 1).Append(",\"kills\":").Append(kills);
+    sb.Append(",\"daisyKills\":").Append(daisyKills).Append(",\"score\":").Append(score);
+    sb.Append(",\"hp\":").Append(player.hp).Append(",\"mag\":").Append(rifle.mag);
+    sb.Append(",\"combo\":").Append(combo).Append(",\"best\":\"").Append(best).Append("\"");
+    sb.Append(",\"px\":").Append(player.pos.x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+    sb.Append(",\"pz\":").Append(player.pos.z.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+    sb.Append(",\"yaw\":").Append(player.yaw.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+    sb.Append(",\"pitch\":").Append(player.pitch.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+    int alive = 0;
+    foreach (var h in hosts) if (h.alive) alive++;
+    sb.Append(",\"enemies\":").Append(alive);
+    // A compact census of every living host, for the specs' eyes.
+    sb.Append(",\"hosts\":[");
+    bool first = true;
+    foreach (var h in hosts)
+    {
+      if (!h.alive) continue;
+      if (!first) sb.Append(',');
+      first = false;
+      sb.Append('{');
+      sb.Append("\"x\":").Append(h.pos.x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+      sb.Append(",\"z\":").Append(h.pos.z.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+      sb.Append(",\"s\":\"").Append(h.state).Append('"');
+      sb.Append('}');
+    }
+    sb.Append(']');
+    sb.Append(",\"daisyX\":").Append(daisy.pos.x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+    sb.Append(",\"daisyZ\":").Append(daisy.pos.z.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+    // The nearest living host, so the page can steer the camera at it.
+    Host nearest = null;
+    float nd = 1e9f;
+    foreach (var h in hosts)
+    {
+      if (!h.alive) continue;
+      float d = (h.pos.x - player.pos.x) * (h.pos.x - player.pos.x)
+              + (h.pos.z - player.pos.z) * (h.pos.z - player.pos.z);
+      if (d < nd) { nd = d; nearest = h; }
+    }
+    if (nearest != null)
+    {
+      sb.Append(",\"hostX\":").Append(nearest.pos.x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+      sb.Append(",\"hostZ\":").Append(nearest.pos.z.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+      float hd = Vector2.Distance(nearest.pos, player.pos);
+      float hhp = nearest.hp;
+      sb.Append(",\"hostD\":").Append(hd.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+      sb.Append(",\"hostHp\":").Append(hhp);
+    }    else
+    {
+      sb.Append(",\"hostX\":").Append(player.pos.x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+      sb.Append(",\"hostZ\":").Append((player.pos.z + 10).ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+    }
+    sb.Append('}');
+    Bridge.Publish(sb.ToString());
+  }
+}

@@ -23,6 +23,7 @@ export function roundRect(
 }
 
 export function shade(hex: string, amt: number): string {
+  if (!hex) hex = '#888888';
   const n = parseInt(hex.slice(1), 16);
   const r = clamp(((n >> 16) & 255) + amt, 0, 255);
   const g = clamp(((n >> 8) & 255) + amt, 0, 255);
@@ -74,7 +75,8 @@ export function propTint(kind: PropKind, biome: Biome): string {
     case 'sofa':
       return shade(biome.accent, -18);
     case 'stool':
-      return shade(biome.wood, -18);
+      // Leather seats catch the light: too dark and they read as cannonballs.
+      return shade(biome.wood, 34);
     case 'sign':
     case 'chandelier':
       return biome.accent;
@@ -120,14 +122,14 @@ export function themedDoor(
   else if (side === 'e') ctx.rotate(Math.PI / 2);
 
   // the recess in the wall
-  ctx.fillStyle = shade(biome.wall, -56);
+  ctx.fillStyle = shade(biome.wall ?? '#8a8d94', -56);
   ctx.fillRect(-dw / 2 - 8 * scale, -band / 2 - 2, dw + 16 * scale, band + 6);
   // jambs
-  ctx.fillStyle = shade(biome.wall, -24);
+  ctx.fillStyle = shade(biome.wall ?? '#8a8d94', -24);
   ctx.fillRect(-dw / 2 - 10 * scale, -band / 2 - 2, 10 * scale, band + 6);
   ctx.fillRect(dw / 2, -band / 2 - 2, 10 * scale, band + 6);
   // threshold strip in the house accent
-  ctx.fillStyle = biome.accent;
+  ctx.fillStyle = biome.accent ?? '#8a8d94';
   ctx.globalAlpha = 0.4;
   ctx.fillRect(-dw / 2, -2 * scale, dw, 4 * scale);
   ctx.globalAlpha = 1;
@@ -446,10 +448,11 @@ function drawRooftopSurface(
 }
 
 export function propShadow(ctx: CanvasRenderingContext2D, p: Prop) {
-  if (p.dead && (p.kind === 'chandelier' || p.kind === 'plant')) return;
+  if (p.dead && (p.kind === 'chandelier' || p.kind === 'plant' || p.kind === 'sign')) return;
   const w = p.kind === 'chandelier' ? p.w * 1.4 : p.w;
   const h = p.kind === 'chandelier' ? p.h * 1.4 : p.h;
-  groundShadow(ctx, p.x + p.height * 0.16, p.y + p.height * 0.1, w, h, p.kind === 'railing' ? 0.16 : 0.3);
+  const a = p.kind === 'railing' ? 0.16 : p.kind === 'chandelier' ? 0.15 : 0.3;
+  groundShadow(ctx, p.x + p.height * 0.16, p.y + p.height * 0.1, w, h, a);
 }
 
 export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, time: number) {
@@ -458,6 +461,8 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
 
   if (p.dead) {
     // Rubble stays as a low, dark silhouette.
+    // Chandeliers, plants and signs leave no rubble at all — and no shadow:
+    // a hanging light with a slab of grey on the floor reads as a glitch.
     if (p.kind === 'chandelier' || p.kind === 'plant' || p.kind === 'sign') return;
     ctx.save();
     ctx.globalAlpha = 0.85;
@@ -614,22 +619,38 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
     }
     case 'plant': {
       const H = p.height;
-      box(ctx, x, y, w * 0.8, h * 0.8, H, shade(p.tint, 10), shade(p.tint, -40), 4);
+      // Terracotta pot: body, rim, soil.
+      const pw = w * 0.72;
+      const ph = h * 0.62;
+      box(ctx, x, y, pw, ph, H * 0.55, shade(p.tint, 16), shade(p.tint, -38), 4);
+      ctx.fillStyle = shade(p.tint, 34);
+      rr(ctx, x - pw * 0.62, y - ph / 2 - H * 0.55 - 6, pw * 1.24, 8, 3);
+      ctx.fill();
+      ctx.fillStyle = '#3a2c20';
+      ctx.beginPath();
+      ctx.ellipse(x, y - ph / 2 - H * 0.55 - 2, pw * 0.5, h * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Foliage: a fan of leaves swaying over the pot.
       const sway = Math.sin(time * 0.9 + p.phase) * 4;
-      ctx.fillStyle = '#2f6b3d';
-      for (let i = 0; i < 7; i++) {
-        const a = (i / 7) * Math.PI * 2;
+      const topY = y - H - 10;
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2;
         const rad = w * 0.42;
+        ctx.fillStyle = i % 2 ? '#2f6b3d' : '#357a46';
         ctx.beginPath();
         ctx.ellipse(
-          x + Math.cos(a) * rad * 0.6 + sway, y - H - 10 + Math.sin(a) * rad * 0.4,
-          rad * 0.55, rad * 0.42, a, 0, Math.PI * 2,
+          x + Math.cos(a) * rad * 0.6 + sway, topY + Math.sin(a) * rad * 0.4,
+          rad * 0.5, rad * 0.36, a, 0, Math.PI * 2,
         );
         ctx.fill();
       }
-      ctx.fillStyle = '#3f8a4f';
+      ctx.fillStyle = '#48a05c';
       ctx.beginPath();
-      ctx.ellipse(x + sway, y - H - 18, w * 0.3, h * 0.28, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + sway, topY - 8, w * 0.28, h * 0.26, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.beginPath();
+      ctx.ellipse(x + sway - w * 0.1, topY - 14, w * 0.14, h * 0.1, -0.5, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
@@ -818,25 +839,37 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
     case 'stool': {
       const H = p.height;
       const ty = y - h / 2 - H;
-      // base on the floor, a stem, and a padded seat
-      ctx.fillStyle = shade(p.tint, -48);
+      // base on the floor, a slim stem, and a padded leather seat
+      ctx.fillStyle = shade(p.tint, -52);
       ctx.beginPath();
-      ctx.ellipse(x, y + 2, w * 0.4, h * 0.3, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y + 2, w * 0.34, h * 0.24, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = shade(p.tint, -30);
-      ctx.fillRect(x - 3, ty + h * 0.4, 6, H + h * 0.3);
-      ctx.fillStyle = shade(p.tint, 26);
+      ctx.fillStyle = shade(p.tint, -34);
+      ctx.fillRect(x - 2, ty + h * 0.4, 4, H + h * 0.34);
+      // seat: rim first, then the pad on top of it
+      ctx.fillStyle = shade(p.tint, -44);
       ctx.beginPath();
-      ctx.ellipse(x, ty + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, ty + h / 2 + 2, w / 2, h / 2, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = shade(p.tint, -42);
-      ctx.lineWidth = 1.6;
+      ctx.fillStyle = shade(p.tint, 18);
       ctx.beginPath();
-      ctx.ellipse(x, ty + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, ty + h / 2, w / 2 - 1.5, h / 2 - 1.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // button tuft + a broad sheen, so it reads as upholstery not a ball
+      ctx.strokeStyle = shade(p.tint, -30);
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(x, ty + h / 2, (w / 2) * 0.55, (h / 2) * 0.55, 0, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = shade(p.tint, -26);
       ctx.beginPath();
-      ctx.ellipse(x - w * 0.14, ty + h * 0.36, w * 0.2, h * 0.16, 0, 0, Math.PI * 2);
+      ctx.arc(x, ty + h / 2, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,246,224,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(x - w * 0.13, ty + h * 0.34, w * 0.22, h * 0.15, -0.5, 0, Math.PI * 2);
       ctx.fill();
       break;
     }

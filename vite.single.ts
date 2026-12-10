@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
-import { copyFile } from 'node:fs/promises';
+import { copyFile, cp, readFile, writeFile } from 'node:fs/promises';
 
 /**
  * The school build: one HTML file with every byte of JS inlined, so the game
@@ -18,6 +18,10 @@ export default defineConfig({
       name: 'school-copy',
       async closeBundle() {
         await copyFile('dist/index.html', 'BABA-YAGA.html');
+        await cp('public/unity', 'dist/unity', { recursive: true });
+        // The school build must carry the page glue too: copy it next to the
+        // Unity page (the template already links it as ./unity-job-bridge.js).
+        await cp('public/unity-job-bridge.js', 'dist/unity/unity-job-bridge.js');
       },
     },
   ],

@@ -106,12 +106,42 @@ There is no upgrade menu. Everything comes off the floor:
 
 ---
 
-## THE JOB (3D)
+## THE JOB (3D, in Unity)
 
 The title screen offers two doors. **THE RUN** is the shooter above. **THE JOB** is the
-same night, rebuilt in three.js — the actual rooms of your current run, generated from
-the same seed, laid side by side as one long cutaway on a night street. You are outside,
-on the pavement, with a rifle and the whole facade in one glance.
+same night, rebuilt as a real first-person walk through the building — in Unity.
+
+- `unity/` is a Unity 6 (6000.0.85f2) project. One scene, one `JobGame` component:
+  three rooms with walls, door gaps, furniture and chandeliers, built in code from the
+  same palette the 2D game draws with (`unity/Assets/Scripts/Rooms.cs`).
+- You walk it on foot: WASD against the yaw, mouse for the eyes, Shift to dash.
+  The rifle is hitscan with a six-round magazine, tracers, muzzle light and blood.
+- The hosts come in through the doors in five waves — rushers, gunners, brutes — and
+  **Daisy is inside**, working the rooms on her own: chases, bites, kills on her own
+  score. The end screen counts your kills and hers separately.
+- Six hearts, one magazine of six, `R` to reload, click to take the mouse, `Q` back
+  to the lobby. Your best score persists (`jobBest`, through the page's localStorage).
+- `Assets/Plugins/Bridge.jslib` is the wire: every frame the build publishes its state
+  as JSON to `window.__job`, which is how the tests (and the screenshot harness) watch
+  a WebGL page.
+
+To rebuild it (needs the Unity editor installed):
+
+```
+"<Unity editor>/Editor/Unity.exe" -batchmode -quit -projectPath unity \
+  -executeMethod BuildJob.Run
+```
+
+That writes the WebGL build into `public/unity/`, which vite copies into `dist/unity/`.
+The title screen's THE JOB button checks for `./unity/` and walks over to it; when the
+build is not there, it falls back to the three.js cutaway below.
+
+### THE JOB, the three.js fallback
+
+Without a Unity build, THE JOB is the same night rendered by three.js in the page: the
+actual rooms of your current run, generated from the same seed, laid side by side as one
+long cutaway on a night street. You are outside, on the pavement, with a rifle and the
+whole facade in one glance.
 
 - The hosts come in through the doors in waves; put them down through the open fronts.
 - Rounds keep going through whoever stands behind the first man — gun kata, at distance.
@@ -134,6 +164,10 @@ src/
   data/       palette + biomes + enemy definitions
   game/       types, weapons, roomgen, physics, fx, the Game class, snipe (THE JOB)
   render/     props (baked floors), characters, decals, lighting
+unity/
+  Assets/Scripts/   Rooms, PlayerFPS, Host, Daisy, Rifle, Hud, JobGame, Bridge
+  Assets/Plugins/   Bridge.jslib — the JSON/localStorage wire to the page
+  Assets/Editor/    BuildJob.cs — scene + WebGL build into public/unity
 tools/
   serve.mjs   zero-dependency static server for dist/
   shot.mjs    headless Chrome via CDP: screenshot, JS eval, error probe
