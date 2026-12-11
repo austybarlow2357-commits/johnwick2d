@@ -1099,3 +1099,48 @@ test('the gold room is rare, gilded, and pays a trophy', async ({ page }) => {
   expect(res.found, 'a gilded room turns up').toBeGreaterThanOrEqual(0);
   expect(res.ach, 'and the arena remembers it').toContain('gilded');
 });
+
+test('the game-over screen leads home, by key and by tap', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 700 }, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const die = () => page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.markers = 0;
+    g.player.hp = 1;
+    g.player.iFrames = 0;
+    g.player.dashT = 0;
+    g.hurtPlayer(5, 0);
+  });
+  await die();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 5000 })
+    .toBe('gameover');
+  await page.waitForTimeout(1000);
+
+  // ESC is the way home.
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
+    .toBe('title');
+
+  // And the tapped link goes home too.
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => (window as any).__game.state === 'playing');
+  await die();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 5000 })
+    .toBe('gameover');
+  await page.waitForTimeout(1000);
+  const r = await page.evaluate(() => (window as any).__game.goTitleHit);
+  expect(r, 'the home link is on screen').not.toBeNull();
+  await page.touchscreen.tap(r.x + r.w / 2, r.y + r.h / 2);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
+    .toBe('title');
+  await ctx.close();
+});

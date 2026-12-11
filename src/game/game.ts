@@ -200,6 +200,8 @@ export class Game {
   private trophyHit: { x: number; y: number; w: number; h: number } | null = null;
   /** Seconds left on the "seed link copied" confirmation. */
   private seedCopiedT = 0;
+  /** The game-over link home: tap it (or press ESC) to return to the title. */
+  private goTitleHit: { x: number; y: number; w: number; h: number } | null = null;
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
   private fadeState = '';
@@ -558,6 +560,9 @@ export class Game {
         .catch(() => this.startSnipe());
       return;
     } else {
+      // THE RUN is always a fresh run: the title is the Continental's door,
+      // and it opens onto room one, not onto the body left lying there.
+      this.newRun((Math.random() * 1e9) >>> 0);
       this.state = 'playing';
       this.audio.resume();
       this.audio.startMusic();
@@ -636,11 +641,25 @@ export class Game {
     this.gameOverT += dt;
     this.camera.update(dt, { x: this.player.x, y: this.player.y });
     this.fx.update(dt);
-    if (this.gameOverT > 0.8 && (this.input.anyPressed() || this.input.btn('fire') || this.input.tapped)) {
-      this.audio.ui();
-      this.newRun((Math.random() * 1e9) >>> 0);
-      this.state = 'playing';
-      this.audio.startMusic();
+    if (this.gameOverT > 0.8) {
+      // Home, or again: ESC and the tapped link go to the Continental.
+      const th = this.goTitleHit;
+      const onHome =
+        th !== null &&
+        (this.input.wasPressed('Mouse0') || this.input.tapped) &&
+        this.input.px >= th.x && this.input.px <= th.x + th.w &&
+        this.input.py >= th.y && this.input.py <= th.y + th.h;
+      if (this.input.wasPressed('Escape') || onHome) {
+        this.audio.ui(false);
+        this.state = 'title';
+        return;
+      }
+      if (this.input.anyPressed() || this.input.btn('fire') || this.input.tapped) {
+        this.audio.ui();
+        this.newRun((Math.random() * 1e9) >>> 0);
+        this.state = 'playing';
+        this.audio.startMusic();
+      }
     }
   }
 
@@ -4297,6 +4316,13 @@ export class Game {
       this.text(ctx, 'ANY KEY — RUN IT AGAIN', cx, promptY, {
         size: 15, color: '#f2d98a', align: 'center', spacing: '5px', alpha: pulse,
       });
+      // The way home, for the tired or the curious.
+      this.text(ctx, 'ESC  ·  BACK TO THE CONTINENTAL', cx, promptY + 24, {
+        size: 11, color: '#8a8474', align: 'center', spacing: '2px',
+      });
+      this.goTitleHit = { x: cx - 140, y: promptY + 12, w: 280, h: 24 };
+    } else {
+      this.goTitleHit = null;
     }
     ctx.restore();
   }
