@@ -70,7 +70,7 @@ interface Build {
   /** Sleeves end at the elbow and the forearm is bare. */
   rolled: boolean;
   earpiece: boolean;
-  hat: 'fedora' | 'cap' | 'none';
+  hat: 'fedora' | 'cap' | 'hood' | 'none';
   bandolier: boolean;
   plate: boolean;
   /** How much the coat flares as a skirt from the waist down — a sash. */
@@ -122,6 +122,11 @@ const BUILDS: Record<string, Build> = {
     shoulder: 1.52, depth: 1.08, coat: 0.08, head: 0.46,
     hair: 'crop', beard: false, rolled: false, earpiece: false,
     hat: 'none', bandolier: true, plate: true,
+  },
+  wraith: {
+    shoulder: 0.98, depth: 0.72, coat: 0.62, head: 0.42,
+    hair: 'bald', beard: false, rolled: true, earpiece: false,
+    hat: 'hood', bandolier: false, plate: false,
   },
   boss: {
     shoulder: 1.3, depth: 0.96, coat: 0.72, head: 0.45,
@@ -351,7 +356,7 @@ export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
   const reload = clamp(o.reload ?? 0, 0, 1);
   const whip = clamp(o.whip ?? 0, 0, 1);
   const cr = clamp(o.crouch ?? 0, 0, 1);
-  const hat = o.suit.hat === 'fedora' || o.suit.hat === 'cap' ? o.suit.hat : b.hat;
+  const hat = o.suit.hat === 'fedora' || o.suit.hat === 'cap' || o.suit.hat === 'hood' ? o.suit.hat : b.hat;
 
   if (o.shadow !== false && dead < 0.6) drawShadow(ctx, o.x, o.y, r * (1 + b.coat * 0.2) * (1 + cr * 0.1), 0.36 * (1 - dead));
 
@@ -837,19 +842,22 @@ export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
   // follows the gaze — a perfect circle reads as a hat seen flat on a table.
   if (hat !== 'none') {
     const fed = hat === 'fedora';
-    const tr = hr * (fed ? 1.42 : 1.28);
+    const hood = hat === 'hood';
+    const tr = hr * (fed ? 1.42 : hood ? 1.5 : 1.28);
     const cw = fed ? tr * 1.24 : tr;
     const ch = fed ? tr * 0.94 : tr;
+    // The hood sits low on the face: it shifts back so the brim overhangs.
+    const hx = hood ? -tr * 0.34 : 0;
     ctx.save();
     ctx.rotate(o.face); // +x is the direction of the gaze
 
     // the brim, with a lighter rim so it never merges into the shoulders
     const brim = () => {
       ctx.beginPath();
-      ctx.ellipse(0, 0, cw, ch, 0, 0, Math.PI * 2);
+      ctx.ellipse(hx, 0, cw, ch, 0, 0, Math.PI * 2);
     };
     brim();
-    ctx.fillStyle = fed ? '#15171d' : shade(o.suit.accent, -24);
+    ctx.fillStyle = fed ? '#15171d' : hood ? '#1b1d26' : shade(o.suit.accent, -24);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.16)';
     ctx.lineWidth = 1.3 * s;
@@ -858,7 +866,7 @@ export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
     // the crown: raised toward the front of the hat, with a lengthwise dent
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(-tr * 0.06, 0, cw * 0.66, ch * 0.66, 0, 0, Math.PI * 2);
+    ctx.ellipse(hx - tr * 0.06, 0, cw * 0.66, ch * 0.66, 0, 0, Math.PI * 2);
     ctx.fillStyle = fed ? '#1d2028' : shade(o.suit.accent, -10);
     ctx.fill();
     ctx.clip();
@@ -880,7 +888,7 @@ export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
     ctx.strokeStyle = fed ? 'rgba(232,181,74,0.45)' : 'rgba(0,0,0,0.35)';
     ctx.lineWidth = 2 * s;
     ctx.beginPath();
-    ctx.ellipse(-tr * 0.06, 0, cw * 0.7, ch * 0.7, 0, 0, Math.PI * 2);
+    ctx.ellipse(hx - tr * 0.06, 0, cw * 0.7, ch * 0.7, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     if (hat === 'cap') {
@@ -895,8 +903,36 @@ export function drawHumanoid(ctx: CanvasRenderingContext2D, o: HumanoidOpts) {
       // the button on top
       ctx.fillStyle = shade(o.suit.accent, 10);
       blob(ctx, -tr * 0.06, 0, tr * 0.1, tr * 0.1, 0);
+    } else if (hood) {
+      // the shadowed face under the brim: two pale eyes, and nothing else
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(hx, 0, cw * 0.66, ch * 0.66, 0, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(6,7,11,0.85)';
+      ctx.beginPath();
+      ctx.ellipse(cw * 0.34, 0, cw * 0.4, ch * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(210,220,240,0.8)';
+      blob(ctx, cw * 0.42, -ch * 0.14, tr * 0.07, tr * 0.07, 0);
+      blob(ctx, cw * 0.42, ch * 0.14, tr * 0.07, tr * 0.07, 0);
+      ctx.restore();
     }
     ctx.restore();
+
+  // The Wraith's veil: a soft ring of mist that follows him wherever he goes,
+  // and one more ring every time he blinks.
+  if (o.kind === 'wraith') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = 'rgba(150,164,200,0.22)';
+    ctx.lineWidth = 2.4 * s;
+    const vr = b.shoulder * 30 + 10;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, vr, vr * 0.72, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   }
 
   if (o.flash && o.flash > 0) {
@@ -1155,19 +1191,19 @@ export function drawCorpse(ctx: CanvasRenderingContext2D, o: CorpseOpts) {
   ctx.fillStyle = shade(o.suit.skin, -12);
   blob(ctx, hr * 0.62, 0, hr * 0.14, hr * 0.1, 0);
 
-  const hat = o.suit.hat === 'fedora' || o.suit.hat === 'cap' ? o.suit.hat : b.hat;
+  const hat = o.suit.hat === 'fedora' || o.suit.hat === 'cap' || o.suit.hat === 'hood' ? o.suit.hat : b.hat;
   if (hat !== 'none') {
     // the hat fell over his face, so it sits crooked and off-centre
     ctx.save();
     ctx.translate(-hr * 0.18, hr * 0.22);
     ctx.rotate(0.5);
     const fed = hat === 'fedora';
-    const tr = hr * (fed ? 1.34 : 1.22);
-    ctx.fillStyle = fed ? '#191a20' : shade(o.suit.jacket, -18);
+    const tr = hr * (fed ? 1.34 : hat === 'hood' ? 1.4 : 1.22);
+    ctx.fillStyle = fed ? '#191a20' : hat === 'hood' ? '#1b1d26' : shade(o.suit.jacket, -18);
     ctx.beginPath();
-    ctx.ellipse(0, 0, tr * (fed ? 1.18 : 1), tr * (fed ? 0.9 : 1), 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, tr * (fed ? 1.18 : hat === 'hood' ? 1.06 : 1), tr * (fed ? 0.9 : hat === 'hood' ? 0.72 : 1), 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = fed ? '#23242c' : shade(o.suit.jacket, -8);
+    ctx.fillStyle = fed ? '#23242c' : hat === 'hood' ? '#242733' : shade(o.suit.jacket, -8);
     ctx.beginPath();
     ctx.ellipse(0, 0, tr * 0.62, tr * 0.52, 0, 0, Math.PI * 2);
     ctx.fill();

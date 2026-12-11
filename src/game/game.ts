@@ -1670,6 +1670,31 @@ export class Game {
           mvx = Math.cos(toP) * 0.9;
           mvy = Math.sin(toP) * 0.9;
         }
+      } else if (e.kind === 'wraith') {
+        // The Wraith does not run at you. He is simply closer.
+        if (e.dashT > 0) {
+          e.dashT -= dt;
+          mvx = e.dashDirX;
+          mvy = e.dashDirY;
+          if (Math.random() < 0.6) {
+            this.fx.smoke(e.x, e.y, 1, 'rgba(150,160,190,0.7)', -10);
+          }
+        } else if (e.dashCd <= 0 && sees && dToP < 520 && dToP > 70) {
+          e.dashT = 0.19;
+          e.dashCd = 1.5 + Math.random() * 0.7;
+          e.dashDirX = Math.cos(toP);
+          e.dashDirY = Math.sin(toP);
+          e.face = toP;
+          this.audio.dash();
+          this.fx.ring(e.x, e.y, 18, 'rgba(154,164,196,0.8)', 0.18);
+          this.fx.text(e.x, e.y - e.r * 3, '·', '#6a7386', 15);
+          mvx = 0;
+          mvy = 0;
+        } else if (dToP > want) {
+          mvx = Math.cos(toP) * 0.75;
+          mvy = Math.sin(toP) * 0.75;
+        }
+        if (e.dashCd <= 0 && e.dashT <= 0) e.dashCd -= dt;
       } else if (e.kind === 'kane') {
         // He does not keep his distance. He comes in close, and he is fast.
         mvx = Math.cos(toP);

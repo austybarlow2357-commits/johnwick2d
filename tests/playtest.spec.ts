@@ -1206,3 +1206,29 @@ test('the record is kept per difficulty', async ({ page }) => {
   expect(books.pro, 'professional inherits the old record until it writes its own').toBe(777);
   expect(books.baba, 'and baba-yaga keeps its nine hundred').toBe(900);
 });
+
+test('the wraith blinks: he is simply closer', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  // Park one beside the player, in the open, with his cooldown ready.
+  const d0 = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.spawnEnemy('wraith', g.player.x + 90, g.player.y);
+    const e = g.enemies[g.enemies.length - 1];
+    g.enemies.forEach((o: any) => { if (o !== e) o.alive = false; });
+    e.dashCd = 0.1;
+    return Math.hypot(e.x - g.player.x, e.y - g.player.y);
+  });
+  await page.waitForTimeout(900);
+  const s = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const e = g.enemies.find((o: any) => o.kind === 'wraith');
+    return { state: e.state, d: Math.hypot(e.x - g.player.x, e.y - g.player.y) };
+  });
+  expect(s.state).toBe('seek');
+  expect(s.d, 'he closed the gap').toBeLessThan(d0 - 30);
+});

@@ -12,7 +12,7 @@ export interface Suit {
   hair: string;
   skin: string;
   accent: string;
-  hat?: 'fedora' | 'cap' | 'none';
+  hat?: 'fedora' | 'cap' | 'hood' | 'none';
 }
 
 export type PropKind =
@@ -63,7 +63,7 @@ export interface Prop {
   baked?: boolean;
 }
 
-export type EnemyKind = 'rusher' | 'flanker' | 'gunner' | 'shotgunner' | 'shield' | 'sniper' | 'brute' | 'sentinel' | 'boss' | 'kane' | 'winston' | 'ronin';
+export type EnemyKind = 'rusher' | 'flanker' | 'gunner' | 'shotgunner' | 'shield' | 'sniper' | 'brute' | 'sentinel' | 'wraith' | 'boss' | 'kane' | 'winston' | 'ronin';
 
 export interface Enemy {
   id: number;
