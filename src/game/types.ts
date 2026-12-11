@@ -32,7 +32,13 @@ export type PropKind =
   | 'wall'
   | 'desk'
   | 'sofa'
-  | 'stool';
+  | 'stool'
+  | 'bed'
+  | 'tub'
+  | 'wardrobe'
+  | 'toilet'
+  | 'fridge'
+  | 'sink';
 
 export interface Prop {
   id: number;

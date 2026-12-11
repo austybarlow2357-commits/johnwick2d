@@ -61,6 +61,20 @@ describe('room generation', () => {
     }
   });
 
+  it('builds every room as the apartment plan', () => {
+    for (const i of [0, 1, 2, 5, 6]) {
+      const r = generateRoom(i, 11);
+      const kinds = new Set(r.props.map((p) => p.kind));
+      expect(kinds.has('bed'), `room ${i} bed`).toBe(true);
+      expect(kinds.has('tub'), `room ${i} tub`).toBe(true);
+      expect(kinds.has('wardrobe'), `room ${i} wardrobe`).toBe(true);
+      expect(kinds.has('counter'), `room ${i} kitchen counter`).toBe(true);
+      // Two doors, like the plan: the front door and the way out.
+      expect(r.doors.length, `room ${i} doors`).toBe(2);
+      expect([...r.doors.map((d) => d.side)].sort()).toEqual(['n', 's']);
+    }
+  });
+
   it('always spawns enemies and a name', () => {
     for (let i = 0; i < 12; i++) {
       const r = generateRoom(i, 5);

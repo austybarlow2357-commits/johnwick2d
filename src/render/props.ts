@@ -85,6 +85,16 @@ export function propTint(kind: PropKind, biome: Biome): string {
       // Fabric, not a shadow and not candy: the house's wood tinted up reads
       // as upholstery in every biome.
       return shade(biome.wood, 46);
+    case 'bed':
+    case 'wardrobe':
+      // Bedroom furniture is the house's woodwork.
+      return biome.wood;
+    case 'tub':
+    case 'toilet':
+    case 'sink':
+    case 'fridge':
+      // Porcelain: the wall colour lifted until it reads as glazed ceramic.
+      return shade(biome.wall, 44);
     case 'stool':
       // Leather seats catch the light: too dark and they read as cannonballs.
       return shade(biome.wood, 34);
@@ -289,7 +299,7 @@ function drawFloorDoor(
 export function makeFloorCanvas(
   biome: Biome, w: number, h: number, seed: number,
   doors: { x: number; y: number }[], outdoor = false,
-  zones: { x0: number; y0: number; x1: number; y1: number }[] = [],
+  zones: { x0: number; y0: number; x1: number; y1: number; kind?: 'great' | 'runner' | 'bath' | 'bed' }[] = [],
   bakedProps: Prop[] = [],
   gaps: { x: number; y: number; vertical: boolean; width: number }[] = [],
 ): HTMLCanvasElement {
@@ -374,17 +384,48 @@ export function makeFloorCanvas(
   }
   ctx.globalAlpha = 1;
 
+  // Bathrooms get their own finer, lighter tile field — the wet room reads
+  // wet against the house floors.
+  for (const z of zones) {
+    if (z.kind !== 'bath') continue;
+    const bx0 = z.x0 - 46;
+    const by0 = z.y0 - 46;
+    const bw = z.x1 - z.x0 + 92;
+    const bh = z.y1 - z.y0 + 92;
+    ctx.fillStyle = shade(biome.floorA, 18);
+    ctx.globalAlpha = 0.6;
+    ctx.fillRect(bx0, by0, bw, bh);
+    ctx.globalAlpha = 0.5;
+    ctx.strokeStyle = biome.grout;
+    ctx.lineWidth = 1.4;
+    for (let gx = bx0; gx <= bx0 + bw; gx += 52) {
+      ctx.beginPath();
+      ctx.moveTo(gx, by0);
+      ctx.lineTo(gx, by0 + bh);
+      ctx.stroke();
+    }
+    for (let gy = by0; gy <= by0 + bh; gy += 52) {
+      ctx.beginPath();
+      ctx.moveTo(bx0, gy);
+      ctx.lineTo(bx0 + bw, gy);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
   // Rugs and runners under the furniture groups — every zone gets one, the
   // main fight space gets two. Rooms read as authored spaces, not tile fields.
   const rugs: { x0: number; y0: number; x1: number; y1: number }[] = [];
   zones.forEach((z, i) => {
     const zw = z.x1 - z.x0;
     const zh = z.y1 - z.y0;
-    if (zw < 240) return;
+    if (zw < 150 || zh < 150) return;
+    // Baths are tiled, bedrooms get a rug from their furniture cluster.
+    if (z.kind === 'bath' || z.kind === 'bed') return;
     const big = i === 0;
     // Shallow bands (corridor mid-runs) get a runner under the row instead
     // of a medallion carpet; deep zones get the full rug.
-    const inset = zh < 240
+    const inset = z.kind === 'runner' || zh < 240
       ? 26
       : big ? Math.min(240, zw * 0.2, zh * 0.2) : Math.min(110, zw * 0.2, zh * 0.2);
     if (inset < 24) return;
@@ -521,8 +562,9 @@ export function makeFloorCanvas(
     rr(ctx, p.x - p.w / 2 - 3, p.y - p.h / 2 - 3, p.w + 6, p.h + 6, 5);
     ctx.stroke();
     ctx.globalAlpha = 1;
-    // body
-    box(ctx, p.x, p.y, p.w, p.h, p.height, shade(p.tint, 34), shade(p.tint, -38), 3);
+    // body: the wall's own colour, darkened at the edges — the crown line
+    // catches the light, not the whole slab.
+    box(ctx, p.x, p.y, p.w, p.h, p.height, shade(p.tint, 16), shade(p.tint, -42), 3);
     // crown light and panel seams
     const ty = p.y - p.h / 2 - p.height;
     ctx.fillStyle = shade(p.tint, 58);
@@ -624,16 +666,18 @@ export function makeFloorCanvas(
       rr(ctx, g.x + half - 6, g.y - 19, 20, 38, 3);
       ctx.fill();
     }
-    // open leaves, swung into the room — a doorway with doors in it
-    const leafLen = Math.min(64, half - 14);
+    // Open leaves, folded flat against the wall beside the opening — a house
+    // with its doors open, not a door swung through the middle of the floor.
+    const leafLen = Math.min(56, half - 16);
     for (const s of [-1, 1]) {
       ctx.save();
       if (g.vertical) {
-        ctx.translate(g.x, g.y + s * half);
-        ctx.rotate(s > 0 ? -Math.PI / 2 + 0.5 : Math.PI / 2 - 0.5);
+        // hinge at the jamb, the leaf lies along the wall it was cut from
+        ctx.translate(g.x, g.y + s * (half + 3));
+        ctx.rotate(s > 0 ? -Math.PI / 2 : Math.PI / 2);
       } else {
-        ctx.translate(g.x + s * half, g.y);
-        ctx.rotate(s > 0 ? Math.PI - 0.5 : 0.5);
+        ctx.translate(g.x + s * (half + 3), g.y);
+        ctx.rotate(s > 0 ? Math.PI : 0);
       }
       ctx.fillStyle = shade(biome.wood, -14);
       rr(ctx, 0, -5, leafLen, 10, 2);
@@ -1327,6 +1371,134 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
       ctx.fillStyle = 'rgba(255,246,224,0.28)';
       ctx.beginPath();
       ctx.ellipse(x - w * 0.13, ty + h * 0.34, w * 0.22, h * 0.15, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'bed': {
+      const H = p.height;
+      const headN = h >= w;
+      // frame, mattress, headboard at the head end, pillows, folded blanket
+      box(ctx, x, y, w, h, H, shade(p.tint, 14), shade(p.tint, -36), 5);
+      const ty = y - h / 2 - H;
+      ctx.fillStyle = shade(p.tint, 30);
+      rr(ctx, x - w / 2 + 5, ty + 5, w - 10, h - 10, 6);
+      ctx.fill();
+      ctx.fillStyle = shade(p.tint, -44);
+      if (headN) rr(ctx, x - w / 2 + 1, ty - 2, w - 2, 16, 4);
+      else rr(ctx, x - w / 2 - 2, ty + 1, 16, h - 2, 4);
+      ctx.fill();
+      ctx.fillStyle = shade(p.tint, 56);
+      if (headN) {
+        rr(ctx, x - w / 2 + 14, ty + 16, w / 2 - 18, 26, 6);
+        ctx.fill();
+        rr(ctx, x + 4, ty + 16, w / 2 - 18, 26, 6);
+        ctx.fill();
+      } else {
+        rr(ctx, x - w / 2 + 14, ty + 12, 26, h / 2 - 16, 6);
+        ctx.fill();
+        rr(ctx, x - w / 2 + 14, ty + h / 2 + 4, 26, h / 2 - 16, 6);
+        ctx.fill();
+      }
+      ctx.fillStyle = shade(p.tint, -12);
+      if (headN) rr(ctx, x - w / 2 + 5, ty + h * 0.45, w - 10, h * 0.55 - 5, 6);
+      else rr(ctx, x + w * 0.05, ty + 5, w * 0.45, h - 10, 6);
+      ctx.fill();
+      ctx.strokeStyle = shade(p.tint, -40);
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      if (headN) {
+        ctx.moveTo(x - w / 2 + 8, ty + h * 0.45 + 4);
+        ctx.lineTo(x + w / 2 - 8, ty + h * 0.45 + 4);
+      } else {
+        ctx.moveTo(x + w * 0.05 + 4, ty + 8);
+        ctx.lineTo(x + w * 0.05 + 4, ty + h - 8);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      break;
+    }
+    case 'tub': {
+      const H = p.height;
+      box(ctx, x, y, w, h, H, shade(p.tint, 14), shade(p.tint, -30), 10);
+      const ty = y - h / 2 - H;
+      ctx.fillStyle = shade(p.tint, -10);
+      rr(ctx, x - w / 2 + 12, ty + 10, w - 24, h - 20, 8);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(206,228,233,0.55)';
+      rr(ctx, x - w / 2 + 16, ty + 14, w - 32, h - 28, 7);
+      ctx.fill();
+      ctx.fillStyle = shade(p.tint, -52);
+      ctx.beginPath();
+      ctx.arc(x - w / 2 + 9, ty + h / 2, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'wardrobe': {
+      const H = p.height;
+      box(ctx, x, y, w, h, H, shade(p.tint, 10), shade(p.tint, -36), 4);
+      const ty = y - h / 2 - H;
+      ctx.strokeStyle = shade(p.tint, -50);
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x, ty + 4);
+      ctx.lineTo(x, ty + h - 4);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = shade(p.tint, -56);
+      ctx.beginPath();
+      ctx.arc(x - 7, ty + h / 2, 2.6, 0, Math.PI * 2);
+      ctx.arc(x + 7, ty + h / 2, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = shade(p.tint, 42);
+      ctx.globalAlpha = 0.5;
+      ctx.fillRect(x - w / 2 + 3, ty + 2, w - 6, 4);
+      ctx.globalAlpha = 1;
+      break;
+    }
+    case 'toilet': {
+      const H = p.height;
+      // cistern at the back, bowl in front, seat rim on top
+      box(ctx, x, y - h * 0.26, w * 0.94, h * 0.42, H + 8, shade(p.tint, 12), shade(p.tint, -32), 4);
+      box(ctx, x, y + h * 0.18, w * 0.78, h * 0.62, H, shade(p.tint, 16), shade(p.tint, -30), 8);
+      ctx.strokeStyle = shade(p.tint, -46);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(x, y + h * 0.2, w * 0.28, h * 0.22, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+    case 'fridge': {
+      const H = p.height;
+      box(ctx, x, y, w, h, H, shade(p.tint, 16), shade(p.tint, -28), 5);
+      const ty = y - h / 2 - H;
+      ctx.strokeStyle = shade(p.tint, -44);
+      ctx.globalAlpha = 0.75;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - w / 2 + 3, ty + h * 0.42);
+      ctx.lineTo(x + w / 2 - 3, ty + h * 0.42);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = shade(p.tint, -52);
+      ctx.fillRect(x + w / 2 - 11, ty + h * 0.18, 4, h * 0.18);
+      ctx.fillRect(x + w / 2 - 11, ty + h * 0.52, 4, h * 0.22);
+      break;
+    }
+    case 'sink': {
+      const H = p.height;
+      box(ctx, x, y, w, h, H, shade(p.tint, 16), shade(p.tint, -30), 6);
+      const ty = y - h / 2 - H;
+      ctx.fillStyle = shade(p.tint, -8);
+      rr(ctx, x - w / 2 + 8, ty + 7, w - 16, h - 14, 6);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(216,234,239,0.55)';
+      rr(ctx, x - w / 2 + 11, ty + 10, w - 22, h - 20, 5);
+      ctx.fill();
+      ctx.fillStyle = shade(p.tint, -52);
+      ctx.beginPath();
+      ctx.arc(x, ty + 5, 2.8, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
