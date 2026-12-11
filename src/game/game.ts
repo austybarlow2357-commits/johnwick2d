@@ -2399,8 +2399,54 @@ export class Game {
 
     this.drawScreenFx(ctx);
     this.drawExitArrow(ctx, performance.now() / 1000);
+    this.drawEnemyMarkers(ctx);
     this.drawHud(ctx);
     this.drawOverlays(ctx);
+  }
+
+  /**
+   * Edge ticks for living enemies that are off screen, so you always know
+   * which way the room is attacking from. Bosses get a bigger, gold tick.
+   */
+  private drawEnemyMarkers(ctx: CanvasRenderingContext2D) {
+    if (this.state !== 'playing') return;
+    const cam = this.camera;
+    const pad = 26;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const s = cam.worldToScreen(e.x, e.y);
+      const onX = s.x > pad && s.x < this.vw - pad;
+      const onY = s.y > pad && s.y < this.vh - pad;
+      if (onX && onY) continue;
+      // Clamp to the screen edge along the direction from the player.
+      const cx = this.vw / 2;
+      const cy = this.vh / 2;
+      let dx = s.x - cx;
+      let dy = s.y - cy;
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len;
+      dy /= len;
+      // Hit the rectangle border.
+      const tx = dx !== 0 ? (dx > 0 ? this.vw - pad - cx : pad - cx) / dx : Infinity;
+      const ty = dy !== 0 ? (dy > 0 ? this.vh - pad - cy : pad - cy) / dy : Infinity;
+      const t = Math.min(tx, ty);
+      const ex = cx + dx * t;
+      const ey = cy + dy * t;
+      const a = Math.atan2(dy, dx);
+      const boss = e.isBoss;
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(a);
+      ctx.fillStyle = boss ? 'rgba(242,217,138,0.9)' : 'rgba(207,224,255,0.7)';
+      const sz = boss ? 9 : 6;
+      ctx.beginPath();
+      ctx.moveTo(sz, 0);
+      ctx.lineTo(-sz * 0.6, -sz * 0.7);
+      ctx.lineTo(-sz * 0.6, sz * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   private drawSpawnTelegraphs(ctx: CanvasRenderingContext2D) {
