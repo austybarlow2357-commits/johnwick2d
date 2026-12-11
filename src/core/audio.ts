@@ -303,9 +303,16 @@ export class Audio {
   /** 0 = alone in the room, 1 = the room is fighting. Drives the combat layer. */
   private intensity = 0.25;
   private intensityTarget = 0.25;
+  /** 0..1 how close the suit is to gone: quickens the heartbeat, nothing else. */
+  private danger = 0;
 
   setIntensity(v: number) {
     this.intensityTarget = Math.max(0, Math.min(1, v));
+  }
+
+  /** Called by the game while the room is live: 1 − hp/maxHp. */
+  setDanger(v: number) {
+    this.danger = Math.max(0, Math.min(1, v));
   }
 
   private spb() {
@@ -422,9 +429,11 @@ export class Audio {
           o.stop(t + dur + 1.4);
         }
       }
-      // The heartbeat. Two thumps, like a man counting his own pulse.
+      // The heartbeat. Two thumps, like a man counting his own pulse. A
+      // nearly-gone suit makes it race: faster, and the second thump louder.
       this.thump(t, 0.38);
-      this.thump(t + this.spb() * 4, 0.22);
+      const gap = this.spb() * (4 - this.danger * 1.6);
+      this.thump(t + Math.max(this.spb() * 2, gap), 0.22 + this.danger * 0.2);
     }
 
     // --- combat layer: rim taps and low plucks, only while blood is in play.

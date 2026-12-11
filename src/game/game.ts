@@ -652,6 +652,12 @@ export class Game {
     this.audio.setIntensity(
       this.state === 'playing' && this.enemies.some((e) => e.alive) ? 1 : 0.3,
     );
+    // A nearly-gone suit quickens the heartbeat.
+    this.audio.setDanger(
+      this.state === 'playing' && this.player.alive
+        ? clamp(1 - this.player.hp / this.player.maxHp, 0, 1)
+        : 0,
+    );
 
     const sdt = dt * this.timeScale;
     this.runTime += sdt;
