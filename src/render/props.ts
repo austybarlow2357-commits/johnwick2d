@@ -139,6 +139,19 @@ export function propTint(kind: PropKind, biome: Biome): string {
 }
 
 function groundShadow(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, a = 0.28) {
+  const sprite = tex('shadow');
+  if (sprite && sprite.width) {
+    // Blender-baked contact shadow: a soft radial pool with real falloff,
+    // which reads as weight under the furniture instead of a hard ellipse.
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.globalCompositeOperation = 'multiply';
+    const sw = w * 1.24;
+    const sh = h * 1.14;
+    ctx.drawImage(sprite, x + w * 0.1 - sw / 2, y + h * 0.16 - sh / 2, sw, sh);
+    ctx.restore();
+    return;
+  }
   ctx.save();
   ctx.globalAlpha = a;
   ctx.fillStyle = '#000';
@@ -364,6 +377,19 @@ export function makeFloorCanvas(
     paris: { img: tex('wood2'), tint: biome.floorB, scale: 220, alpha: 0.95, blend: 'multiply' as GlobalCompositeOperation },
   }[biome.id] ?? { img: tex('marble'), tint: biome.floorA, scale: 300, alpha: 0.62, blend: 'source-over' as GlobalCompositeOperation };
   texRect(ctx, surface.img, 0, 0, w, h, surface.scale, surface.alpha, surface.tint, surface.blend);
+
+  // Blender-baked ambient occlusion over the whole plate: real crease
+  // darkening so the room reads as an enclosed space, not a flat decal.
+  // Stamped large and soft — it is corner pooling, not a repeating tile.
+  const ao = tex('ao');
+  if (ao && ao.width) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.34;
+    const s = Math.max(w, h) * 1.1;
+    ctx.drawImage(ao, (w - s) / 2, (h - s) / 2, s, s);
+    ctx.restore();
+  }
 
   // Tile grid with per-tile tint variation.
   for (let ty = 0; ty < rows; ty++) {

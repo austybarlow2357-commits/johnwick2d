@@ -1,43 +1,51 @@
 /**
- * The house's surface textures. Everything in public/tex is a real scanned
- * surface (ambientCG, CC0) normalised to a tileable 512px albedo. They are
- * loaded once, before the first floor plate bakes, and the floor canvas
- * tints them per biome so one texture set reads as marble in the Continental,
- * dark wood in Osaka, concrete in Berlin.
- *
- * Load failure is not fatal: the bake falls back to its procedural surfaces.
+ * The baked texture atlas. ambientCG CC0 scans normalised to 512×512 PNGs in
+ * public/tex/, plus Blender-baked contact shadows and an AO tile. One module
+ * loads them once and every renderer shares the promises.
  */
-export type TexName = 'marble' | 'wood' | 'wood2' | 'plaster' | 'carpet' | 'fabric' | 'concrete';
+const NAMES = [
+  "marble", "wood", "wood2", "plaster", "carpet", "fabric", "concrete",
+  "shadow", "ao",
+] as const;
+export type TexName = (typeof NAMES)[number];
 
-const NAMES: TexName[] = ['marble', 'wood', 'wood2', 'plaster', 'carpet', 'fabric', 'concrete'];
+type Cache = Map<TexName, HTMLImageElement | undefined>;
 
-const cache = new Map<TexName, HTMLImageElement>();
-let loadPromise: Promise<void> | null = null;
+let cache: Cache | null = null;
+let loading: Promise<void> | null = null;
 
-function loadOne(name: TexName): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`texture ${name}`));
-    img.src = `tex/${name}.png`;
-  });
-}
-
-/** Resolves when every texture that could load has loaded. Never rejects. */
+/** Kick off loading every texture. Safe to call repeatedly. */
 export function loadTextures(): Promise<void> {
-  if (!loadPromise) {
-    loadPromise = Promise.all(
-      NAMES.map((n) => loadOne(n).then((img) => void cache.set(n, img)).catch(() => undefined)),
-    ).then(() => undefined);
-  }
-  return loadPromise;
+  if (loading) return loading;
+  cache = new Map();
+  loading = Promise.all(
+    NAMES.map(
+      (name) =>
+        new Promise<void>((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            cache!.set(name, img);
+            resolve();
+          };
+          img.onerror = () => resolve();
+          img.src = `tex/${name}.png`;
+        }),
+    ),
+  ).then(() => undefined);
+  return loading;
 }
 
+/** Resolves after every texture has settled (loaded or failed). */
+export function texturesReady(): Promise<void> {
+  return loading ?? loadTextures();
+}
+
+/** The loaded image, or undefined when it failed or is still in flight. */
 export function tex(name: TexName): HTMLImageElement | undefined {
-  return cache.get(name);
+  return cache?.get(name);
 }
 
-/** True when the texture pipeline delivered at least one surface. */
-export function hasTextures(): boolean {
-  return cache.size > 0;
+/** True once the named texture has actually loaded. */
+export function hasTex(name: TexName): boolean {
+  return !!cache?.get(name);
 }
