@@ -47,4 +47,22 @@ await p.screenshot({ path: 'shots/touch-buttons.png' });
 await touch('touchEnd', 0, 0);
 
 console.log(JSON.stringify({ movedRight: x1 > x0 + 20, aimFiring: firing, dashed, aim0 }, null, 1));
+
+// --- pause button: II pauses, II again resumes ---
+const pauseBtn = await p.evaluate(() => {
+  const b = window.__game.input.touchButtons().find((b) => b.id === 'pause');
+  return { x: b.x, y: b.y };
+});
+await touch('touchStart', pauseBtn.x, pauseBtn.y);
+await p.waitForTimeout(120);
+await touch('touchEnd', 0, 0);
+await p.waitForTimeout(120);
+const paused = await p.evaluate(() => window.__game.state);
+await p.screenshot({ path: 'shots/touch-paused.png' });
+await touch('touchStart', pauseBtn.x, pauseBtn.y);
+await p.waitForTimeout(120);
+await touch('touchEnd', 0, 0);
+await p.waitForTimeout(120);
+const resumed = await p.evaluate(() => window.__game.state);
+console.log(JSON.stringify({ paused, resumed }));
 await b.close();

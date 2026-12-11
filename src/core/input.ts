@@ -330,8 +330,9 @@ export class Input {
       ['reload', 'RLD'],
       ['swap', 'SWAP'],
       ['pickup', 'PICK'],
+      ['pause', 'II'],
     ];
-    return defs.map(([id, label], i) => ({ id, label, x: w - 52 - i * 62, y: h - 132, r: 25 }));
+    return defs.map(([id, label], i) => ({ id, label, x: w - 52 - i * 62, y: h - 150, r: 25 }));
   }
 
   private touchButtonAt(px: number, py: number): Btn | null {

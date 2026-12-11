@@ -505,7 +505,7 @@ export class Game {
 
   private updatePaused(dt: number) {
     this.camera.update(dt, { x: this.player.x, y: this.player.y });
-    if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyP')) {
+    if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyP') || this.input.btnPressed('pause')) {
       this.state = 'playing';
       this.audio.ui();
     }
@@ -519,7 +519,7 @@ export class Game {
     this.gameOverT += dt;
     this.camera.update(dt, { x: this.player.x, y: this.player.y });
     this.fx.update(dt);
-    if (this.gameOverT > 0.8 && (this.input.anyPressed() || this.input.btn('fire'))) {
+    if (this.gameOverT > 0.8 && (this.input.anyPressed() || this.input.btn('fire') || this.input.tapped)) {
       this.audio.ui();
       this.newRun((Math.random() * 1e9) >>> 0);
       this.state = 'playing';
@@ -613,7 +613,7 @@ export class Game {
   // --------------------------------------------------------------------------
 
   private updatePlaying(dt: number) {
-    if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyP')) {
+    if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyP') || this.input.btnPressed('pause')) {
       this.state = 'paused';
       this.audio.ui(false);
       return;
@@ -3419,60 +3419,6 @@ export class Game {
       this.text(ctx, 'EMPTY — WHIP HIM', wx, wy + 34, { size: 12, color: '#ff8f6a', align: 'center', spacing: '2px' });
     }
 
-    // --- touch controls: stick, action buttons, aim crosshair ---
-    if (this.input.usingTouch && this.state === 'playing') {
-    // The move stick: a ring where the thumb landed, plus its knob.
-    if (this.input.stickActive) {
-      const o = this.input.stickOrigin;
-      ctx.save();
-      ctx.globalAlpha = 0.26;
-      ctx.strokeStyle = '#f4f2ea';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(o.x, o.y, 44, 0, TAU);
-      ctx.stroke();
-      ctx.globalAlpha = 0.38;
-      ctx.fillStyle = '#f4f2ea';
-      ctx.beginPath();
-      ctx.arc(o.x + this.input.stickX * 56, o.y + this.input.stickY * 56, 18, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-    }
-    // Action buttons along the bottom right.
-    for (const b of this.input.touchButtons()) {
-      const held = this.input.isTouchBtn(b.id);
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r, 0, TAU);
-      ctx.fillStyle = held ? 'rgba(232,181,74,0.3)' : 'rgba(244,242,234,0.07)';
-      ctx.fill();
-      ctx.strokeStyle = held ? '#e8b54a' : 'rgba(244,242,234,0.4)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.restore();
-      this.text(ctx, b.label, b.x, b.y + 4, {
-        size: 10, color: held ? '#f2d98a' : '#b9bcc6', align: 'center', spacing: '1px',
-      });
-    }
-    // Aim crosshair follows the right-thumb touch.
-    if (this.input.aimActive) {
-      ctx.save();
-      ctx.globalAlpha = 0.55;
-      ctx.strokeStyle = '#e8b54a';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(this.input.aimPX, this.input.aimPY, 10, 0, TAU);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(this.input.aimPX - 4, this.input.aimPY);
-      ctx.lineTo(this.input.aimPX + 4, this.input.aimPY);
-      ctx.moveTo(this.input.aimPX, this.input.aimPY - 4);
-      ctx.lineTo(this.input.aimPX, this.input.aimPY + 4);
-      ctx.stroke();
-      ctx.restore();
-    }
-    }
-
     // weapon slots
     if (p.weapons.length > 1) {
       p.weapons.forEach((w, i) => {
@@ -3539,6 +3485,64 @@ export class Game {
     if (this.state === 'title') this.drawTitle(ctx);
     else if (this.state === 'paused') this.drawPaused(ctx);
     else if (this.state === 'gameover') this.drawGameOver(ctx);
+    // Touch controls sit above every overlay so the pause button stays tappable.
+    this.drawTouchControls(ctx);
+  }
+
+  /** Virtual stick, action buttons and aim crosshair — touch devices only. */
+  private drawTouchControls(ctx: CanvasRenderingContext2D) {
+    if (!this.input.usingTouch) return;
+    if (this.state !== 'playing' && this.state !== 'paused') return;
+    // The move stick: a ring where the thumb landed, plus its knob.
+    if (this.input.stickActive) {
+      const o = this.input.stickOrigin;
+      ctx.save();
+      ctx.globalAlpha = 0.26;
+      ctx.strokeStyle = '#f4f2ea';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 44, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = 0.38;
+      ctx.fillStyle = '#f4f2ea';
+      ctx.beginPath();
+      ctx.arc(o.x + this.input.stickX * 56, o.y + this.input.stickY * 56, 18, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    // Action buttons along the bottom right.
+    for (const b of this.input.touchButtons()) {
+      const held = this.input.isTouchBtn(b.id);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, TAU);
+      ctx.fillStyle = held ? 'rgba(232,181,74,0.3)' : 'rgba(244,242,234,0.07)';
+      ctx.fill();
+      ctx.strokeStyle = held ? '#e8b54a' : 'rgba(244,242,234,0.4)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+      this.text(ctx, b.label, b.x, b.y + 4, {
+        size: 10, color: held ? '#f2d98a' : '#b9bcc6', align: 'center', spacing: '1px',
+      });
+    }
+    // Aim crosshair follows the right-thumb touch.
+    if (this.input.aimActive) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = '#e8b54a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(this.input.aimPX, this.input.aimPY, 10, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(this.input.aimPX - 4, this.input.aimPY);
+      ctx.lineTo(this.input.aimPX + 4, this.input.aimPY);
+      ctx.moveTo(this.input.aimPX, this.input.aimPY - 4);
+      ctx.lineTo(this.input.aimPX, this.input.aimPY + 4);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   private veil(ctx: CanvasRenderingContext2D, a: number) {
