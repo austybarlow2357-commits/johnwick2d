@@ -20,7 +20,7 @@ import { FX } from './fx.js';
 import { SnipeJob } from './snipe.js';
 import { clampToRoom, circleRect, propAt, rayHitProp, resolveCircleProps } from './physics.js';
 
-export type GameState = 'title' | 'playing' | 'paused' | 'gameover' | 'snipe' | 'dying';
+export type GameState = 'title' | 'playing' | 'paused' | 'gameover' | 'snipe' | 'dying' | 'trophies';
 
 interface Glow {
   x: number;
@@ -195,6 +195,8 @@ export class Game {
   gameOverT = 0;
   /** The beat between the suit falling and the screen: slow motion, no input. */
   dyingT = 0;
+  /** The title footer line: tap it (or press T) to see the trophy shelf. */
+  private trophyHit: { x: number; y: number; w: number; h: number } | null = null;
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
   private fadeState = '';
@@ -452,6 +454,7 @@ export class Game {
       case 'paused': this.updatePaused(dt); break;
       case 'gameover': this.updateGameOver(dt); break;
       case 'dying': this.updateDying(dt); break;
+      case 'trophies': this.updateTrophies(dt); break;
       case 'snipe': this.updateSnipe(dt); break;
     }
 
@@ -468,6 +471,23 @@ export class Game {
     if (this.input.wasPressed('Digit1')) { this.diffIndex = 0; this.saveDiff(); }
     if (this.input.wasPressed('Digit2')) { this.diffIndex = 1; this.saveDiff(); }
     if (this.input.wasPressed('Digit3')) { this.diffIndex = 2; this.saveDiff(); }
+
+    // The shelf: T opens it, or a tap on the footer line under the buttons.
+    if (this.input.wasPressed('KeyT')) {
+      this.audio.ui();
+      this.state = 'trophies';
+      return;
+    }
+    const th = this.trophyHit;
+    if (
+      th && (this.input.wasPressed('Mouse0') || this.input.tapped) &&
+      this.input.px >= th.x && this.input.px <= th.x + th.w &&
+      this.input.py >= th.y && this.input.py <= th.y + th.h
+    ) {
+      this.audio.ui();
+      this.state = 'trophies';
+      return;
+    }
 
     // --- volume: drag the slider, or , and . step it (handled globally) ---
     const grab = this.volumeGrab();
@@ -609,6 +629,59 @@ export class Game {
       this.state = 'playing';
       this.audio.startMusic();
     }
+  }
+
+  /** The shelf is read-only: anything at all puts it back on the wall. */
+  private updateTrophies(_dt: number) {
+    if (this.input.anyPressed() || this.input.tapped) {
+      this.audio.ui();
+      this.state = 'title';
+    }
+  }
+
+  /** Every trophy the arena keeps, won in gold and missed in the dark. */
+  private drawTrophies(ctx: CanvasRenderingContext2D) {
+    this.drawTitle(ctx);
+    ctx.save();
+    ctx.fillStyle = 'rgba(8,8,12,0.82)';
+    ctx.fillRect(0, 0, this.vw, this.vh);
+    const cx = this.vw / 2;
+    this.text(ctx, `TROPHIES  ${this.ach.size} / ${ACHIEVEMENTS.length}`, cx, this.vh * 0.09, {
+      size: 22, color: '#e8b54a', align: 'center', spacing: '6px',
+    });
+    const cols = this.vw >= 700 ? 4 : 2;
+    const rows = Math.ceil(ACHIEVEMENTS.length / cols);
+    const cw = Math.min(300, (this.vw - 48) / cols);
+    const ch = Math.min(88, (this.vh * 0.74) / rows);
+    const gx = cx - (cols * cw) / 2;
+    const gy = this.vh * 0.14;
+    ACHIEVEMENTS.forEach((a, i) => {
+      const col = i % cols;
+      const row = (i / cols) | 0;
+      const x = gx + col * cw;
+      const y = gy + row * ch;
+      const won = this.ach.has(a.id);
+      ctx.save();
+      ctx.fillStyle = won ? 'rgba(232,181,74,0.10)' : 'rgba(255,255,255,0.03)';
+      roundRect(ctx, x + 6, y + 4, cw - 12, ch - 10, 8);
+      ctx.fill();
+      ctx.strokeStyle = won ? 'rgba(232,181,74,0.5)' : 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1;
+      roundRect(ctx, x + 6.5, y + 4.5, cw - 13, ch - 11, 8);
+      ctx.stroke();
+      ctx.restore();
+      this.text(ctx, won ? '★' : '☆', x + cw / 2, y + ch * 0.32, {
+        size: 16, color: won ? '#e8b54a' : '#4a4e59', align: 'center',
+      });
+      this.text(ctx, a.name, x + cw / 2, y + ch * 0.6, {
+        size: 10, color: won ? '#f2d98a' : '#5d616d', align: 'center', spacing: '1px',
+      });
+      this.text(ctx, a.sub, x + cw / 2, y + ch * 0.82, {
+        size: 9, color: won ? '#b9b4a6' : '#43464f', align: 'center', spacing: '1px',
+      });
+    });
+    this.text(ctx, 'PRESS ANY KEY', cx, this.vh * 0.95, { size: 11, color: '#6b6f7d', align: 'center', spacing: '3px' });
+    ctx.restore();
   }
 
   /**
@@ -3791,6 +3864,7 @@ export class Game {
     if (this.state === 'title') this.drawTitle(ctx);
     else if (this.state === 'paused') this.drawPaused(ctx);
     else if (this.state === 'gameover') this.drawGameOver(ctx);
+    else if (this.state === 'trophies') this.drawTrophies(ctx);
     // Touch controls sit above every overlay so the pause button stays tappable.
     this.drawTouchControls(ctx);
   }
@@ -4082,6 +4156,8 @@ export class Game {
       // Narrow windows: the trophy count gets its own line below.
       this.text(ctx, trophy.replace(/^\s*·\s*/, ''), cx, L.bestY + 16, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
     }
+    // The whole footer line opens the shelf, won trophies or none at all.
+    this.trophyHit = { x: cx - 170, y: L.bestY - 13, w: 340, h: trophy && this.vw < 560 ? 42 : 26 };
   }
 
   private drawPaused(ctx: CanvasRenderingContext2D) {

@@ -1047,3 +1047,19 @@ test('death is a beat of slow motion, not a cut', async ({ page }) => {
     .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 5000 })
     .toBe('gameover');
 });
+
+test('the trophy shelf opens from the title and closes on a key', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'title');
+
+  await page.keyboard.press('KeyT');
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
+    .toBe('trophies');
+
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
+    .toBe('title');
+});
