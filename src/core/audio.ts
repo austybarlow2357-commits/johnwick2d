@@ -262,6 +262,13 @@ export class Audio {
     this.tone({ freq: 1760, dur: 0.1, gain: 0.1, type: 'triangle', delay: 0.06 });
   }
 
+  /** The multi-kill chime: a two-note rise that climbs with the streak. */
+  streak(n: number) {
+    const base = 560 * Math.pow(1.13, Math.min(n - 2, 6));
+    this.tone({ freq: base, dur: 0.08, gain: 0.13, type: 'triangle', send: 0.3 });
+    this.tone({ freq: base * 1.5, dur: 0.12, gain: 0.11, type: 'triangle', send: 0.4, delay: 0.07 });
+  }
+
   /** The mop swing: a wet woosh. */
   mop() {
     this.burst({ dur: 0.34, gain: 0.4, freq: 900, q: 0.7, sweepTo: 180, send: 0.5 });

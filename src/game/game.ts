@@ -1839,6 +1839,7 @@ export class Game {
       this.streak = {
         title: `${STREAK_TITLES[idx] ?? `×${this.streakN}`}`, t: 1.1, max: 1.1,
       };
+      this.audio.streak(this.streakN);
     }
     const gained = Math.round(e.scoreVal * this.mult * DIFFS[this.diffIndex].score);
     this.score += gained;
@@ -3859,16 +3860,28 @@ export class Game {
       });
     }
     const statsY = narrow ? hintY + 48 : hintY + 28;
-    this.text(ctx, `SCORE ${this.score}   ·   FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}   ·   KILLS ${this.kills}`, cx, statsY, {
-      size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
-    });
+    const mm = Math.floor(this.runTime / 60);
+    const ss = String(Math.floor(this.runTime % 60)).padStart(2, '0');
+    if (narrow) {
+      // Two short lines beat one long one that runs off the edges.
+      this.text(ctx, `SCORE ${this.score}  ·  KILLS ${this.kills}  ·  ${mm}:${ss}`, cx, statsY, {
+        size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
+      });
+      this.text(ctx, `FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}  ·  KATA ×${this.bestCombo}`, cx, statsY + 18, {
+        size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
+      });
+    } else {
+      this.text(ctx, `SCORE ${this.score}   ·   FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}   ·   KILLS ${this.kills}   ·   ${mm}:${ss}   ·   KATA ×${this.bestCombo}`, cx, statsY, {
+        size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
+      });
+    }
     if (this.kit.guns.length || this.kit.mods.length || this.kit.gear.length) {
       const kit = [
         ...this.kit.guns.map((id) => WEAPONS[id]?.name ?? id),
         ...this.kit.mods.map((id) => attachmentTag(id)),
         ...this.kit.gear.map((id) => gearById(id)?.name ?? id),
       ].join('  ·  ');
-      this.text(ctx, `FOUND: ${kit.slice(0, 150)}`, cx, statsY + 28, {
+      this.text(ctx, `FOUND: ${kit.slice(0, 150)}`, cx, statsY + (narrow ? 46 : 28), {
         size: 11, color: '#6b6f7d', align: 'center', spacing: '1px',
       });
     }
