@@ -58,6 +58,9 @@ const BOSS_SUITS: Record<string, Suit> = {
   boss: { jacket: '#0f1015', shirt: '#f4f5f8', tie: '#c9a24a', hair: '#14131a', skin: '#d2a071', accent: '#e8b54a', hat: 'fedora' },
   kane: { jacket: '#1a1c23', shirt: '#e8e9ee', tie: '#3a3f4d', hair: '#2a2622', skin: '#c99a6c', accent: '#dfe6f2', hat: 'none' },
   winston: { jacket: '#23262e', shirt: '#f2f3f7', tie: '#c9a24a', hair: '#8f9299', skin: '#d2a071', accent: '#e8b54a', hat: 'none' },
+  // The sentinel: slate on slate, with a copper accent so he reads against
+  // every biome.
+  sentinel: { jacket: '#2c2f38', shirt: '#9aa0ad', tie: '#c07a3a', hair: '#1c1a18', skin: '#c99a6c', accent: '#c07a3a', hat: 'none' },
 };
 
 function segCircle(
@@ -379,15 +382,15 @@ export class Game {
     const dt = rawDt;
 
     // Global keys that work in every state.
-    if (this.input.wasPressed('KeyM')) {
+    if (this.input.consumePressed('KeyM')) {
       this.muted = !this.muted;
       this.audio.setMuted(this.muted);
     }
-    if (this.input.wasPressed('Comma')) {
+    if (this.input.consumePressed('Comma')) {
       this.setVolume(this.volume - 0.05);
       this.audio.ui();
     }
-    if (this.input.wasPressed('Period')) {
+    if (this.input.consumePressed('Period')) {
       this.setVolume(this.volume + 0.05);
       this.audio.ui();
     }
@@ -1445,6 +1448,19 @@ export class Game {
           mvx = Math.cos(toP);
           mvy = Math.sin(toP);
         }
+      } else if (e.kind === 'sentinel') {
+        // The anchor: he holds his ground and keeps the room honest. Too
+        // close, he backs away; too far, he steps back into his lane. The
+        // lane matters even when his cone is not on you — he is watching it.
+        if (sees || tgtD > want * 0.5) {
+          if (dToP < want * 0.6) {
+            mvx = -Math.cos(toP);
+            mvy = -Math.sin(toP);
+          } else if (dToP > want * 1.5) {
+            mvx = Math.cos(toP) * 0.7;
+            mvy = Math.sin(toP) * 0.7;
+          }
+        }
       } else if (e.kind === 'shield') {
         if (dToP > want) {
           mvx = Math.cos(toP) * 0.9;
@@ -1744,6 +1760,18 @@ export class Game {
       case 'shield':
         for (let i = 0; i < 2; i++) mk(a0 + (i - 0.5) * 0.1, 820, e.damage * 0.7, 'enemy', 3, 0.7);
         this.audio.shot('enemy');
+        break;
+      case 'sentinel':
+        // A fan of heavy shells: slow enough to read, heavy enough to hurt.
+        // hitIds[-1] tags them as his: the test counts these, not the room's.
+        for (let i = 0; i < 4; i++) this.bullets.push({
+          x: e.x + Math.cos(a0 + (i - 1.5) * 0.13) * e.r * 1.7,
+          y: e.y + Math.sin(a0 + (i - 1.5) * 0.13) * e.r * 1.7,
+          vx: Math.cos(a0 + (i - 1.5) * 0.13) * 560, vy: Math.sin(a0 + (i - 1.5) * 0.13) * 560,
+          r: 4, dmg: e.damage, life: 0.8, from: 'enemy', pierce: 0, kind: 'enemy', hitIds: [-1], trail: 0,
+        });
+        this.audio.shot('shotgun');
+        this.camera.addShake(2);
         break;
       case 'boss': {
         const phase = e.bossPhase ?? 0;
@@ -3785,7 +3813,7 @@ export class Game {
   }
 
   private setVolume(v: number) {
-    this.volume = clamp(v, 0, 1);
+    this.volume = clamp(Math.round(v * 100) / 100, 0, 1);
     this.audio.volume = this.volume;
     if (!this.audio.muted) this.audio.setMuted(false);
     localStorage.setItem('baba-yaga-vol', String(this.volume));

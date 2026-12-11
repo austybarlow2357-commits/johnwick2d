@@ -165,6 +165,10 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     kind: 'brute', hp: 240, speed: 96, r: 22, damage: 26, weapon: 'none',
     preferred: 40, scoreVal: 300, fireCd: 0, tell: 0, seeRange: 450, fov: 1.1, name: 'BRUTE',
   },
+  sentinel: {
+    kind: 'sentinel', hp: 150, speed: 80, r: 19, damage: 15, weapon: 'shotgun',
+    preferred: 300, scoreVal: 260, fireCd: 2.6, tell: 0.7, seeRange: 560, fov: 1.0, name: 'SENTINEL',
+  },
   boss: {
     kind: 'boss', hp: 900, speed: 150, r: 24, damage: 22, weapon: 'shotgun',
     preferred: 240, scoreVal: 1500, fireCd: 1.5, tell: 0.5, seeRange: 1600, fov: 1.1, name: 'THE CLEANER',
@@ -202,6 +206,7 @@ export function enemyPoolFor(roomIndex: number): EnemyKind[] {
   if (roomIndex >= 2) pool.push('shotgunner');
   if (roomIndex >= 4) pool.push('flanker', 'gunner');
   if (roomIndex >= 5) pool.push('shield');
+  if (roomIndex >= 6) pool.push('sentinel');
   if (roomIndex >= 7) pool.push('sniper');
   if (roomIndex >= 9) pool.push('brute');
   return pool;
@@ -219,6 +224,7 @@ export function costOf(kind: EnemyKind): number {
     case 'gunner': return 1.6;
     case 'shotgunner': return 2.4;
     case 'shield': return 3;
+    case 'sentinel': return 3.6;
     case 'sniper': return 2.6;
     case 'brute': return 5;
     case 'ronin': return 8;

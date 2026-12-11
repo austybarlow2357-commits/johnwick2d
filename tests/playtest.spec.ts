@@ -467,10 +467,13 @@ test('semi-auto guns take one click per shot; automatics run on the hold', async
   await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
-    g.enemies.length = 0;
     const ws = g.player.weapons[g.player.slot];
+    g.enemies.length = 0;
+    // This test is about the trigger, not the gun: make the starter plain.
+    ws.def = window.__weapons.pipergun;
     ws.mag = ws.def.mag;
     ws.reserve = ws.def.reserveMax;
+    ws.mods = [];
   });
   await page.mouse.move(940, 260);
 
@@ -910,4 +913,52 @@ test('the tonic multiplies damage for its duration', async ({ page }) => {
   expect(res.capped).toBe(16);
   await page.waitForTimeout(120);
   await page.screenshot({ path: 'shots/pw-tonic.png' });
+});
+
+test('the sentinel holds his ground and fans heavy shells', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const p = g.player;
+
+    // Stand him at his preferred range, dead ahead, in plain sight — using
+    // the live positions, so the clamp cannot quietly move us.
+    g.room.props = []; // furniture between us would block his eyes, not his feet
+    g.spawnEnemy('sentinel', p.x + 300, p.y);
+    const s = g.enemies[g.enemies.length - 1];
+    s.x = p.x + 300;
+    s.y = p.y;
+    p.vx = 0; p.vy = 0;
+    s.state = 'seek';
+    s.cd = 0.1;
+    s.seeRange = 1200;
+    s.face = Math.PI; // looking at you: the FOV gate, not the walls, is the test
+    const d0 = Math.hypot(s.x - p.x, s.y - p.y);
+
+    // Force the tell first: the fan must exist and be heavy. hitIds[-1] marks
+    // the sentinel's own shells, so wave gunfire cannot pollute the count.
+    s.state = 'telegraph';
+    s.t = 0.001;
+    s.laser = 1;
+    await wait(400);
+    const fan = g.bullets.filter((b: any) => b.hitIds.includes(-1)).length;
+
+    // Then let the AI tick: he must not close in on his own feet.
+    await wait(900);
+    const dMid = Math.hypot(s.x - p.x, s.y - p.y);
+    const st = s.state;
+
+    return { d0, dMid, st, fan, hp: s.hp, maxHp: s.maxHp };
+  });
+
+  expect(res.d0, 'he starts at his lane').toBeCloseTo(300, 0);
+  // His preferred range is 300: a second of drift is holding.
+  expect(res.dMid, 'the sentinel holds his ground').toBeLessThan(330);
+  expect(res.fan, 'the fan is four shells').toBe(4);
+  expect(res.maxHp, 'he is built to take a beating').toBeGreaterThanOrEqual(150);
 });

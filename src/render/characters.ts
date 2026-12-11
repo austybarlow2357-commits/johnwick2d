@@ -118,6 +118,11 @@ const BUILDS: Record<string, Build> = {
     hair: 'bald', beard: true, rolled: true, earpiece: false,
     hat: 'none', bandolier: true, plate: false,
   },
+  sentinel: {
+    shoulder: 1.52, depth: 1.08, coat: 0.08, head: 0.46,
+    hair: 'crop', beard: false, rolled: false, earpiece: false,
+    hat: 'none', bandolier: true, plate: true,
+  },
   boss: {
     shoulder: 1.3, depth: 0.96, coat: 0.72, head: 0.45,
     hair: 'slick', beard: true, rolled: false, earpiece: false,

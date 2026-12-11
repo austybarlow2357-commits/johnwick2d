@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { generateRoom, BOSS_EVERY } from './roomgen.js';
+import { enemyPoolFor, costOf } from '../data/palette.js';
 import { WEAPONS, STARTER_WEAPON, makeWeapon, WEAPON_POOL } from './weapons.js';
 
 /**
@@ -81,6 +82,13 @@ describe('room generation', () => {
       expect(r.name.length).toBeGreaterThan(0);
       expect(r.waves.length).toBeGreaterThan(0);
     }
+  });
+
+  it('the sentinel joins the pool from room 6 and is priced between shield and brute', () => {
+    expect(enemyPoolFor(5)).not.toContain('sentinel');
+    expect(enemyPoolFor(6)).toContain('sentinel');
+    expect(costOf('sentinel')).toBeGreaterThan(costOf('shield'));
+    expect(costOf('sentinel')).toBeLessThan(costOf('brute'));
   });
 });
 

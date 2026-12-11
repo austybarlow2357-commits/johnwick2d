@@ -63,7 +63,7 @@ export interface Prop {
   baked?: boolean;
 }
 
-export type EnemyKind = 'rusher' | 'flanker' | 'gunner' | 'shotgunner' | 'shield' | 'sniper' | 'brute' | 'boss' | 'kane' | 'winston' | 'ronin';
+export type EnemyKind = 'rusher' | 'flanker' | 'gunner' | 'shotgunner' | 'shield' | 'sniper' | 'brute' | 'sentinel' | 'boss' | 'kane' | 'winston' | 'ronin';
 
 export interface Enemy {
   id: number;

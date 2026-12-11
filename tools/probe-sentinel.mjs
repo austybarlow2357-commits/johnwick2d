@@ -1,0 +1,25 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ channel: 'chrome' });
+const p = await b.newPage();
+await p.goto('http://127.0.0.1:4173/?auto=1');
+await p.waitForFunction(() => window.__game?.state === 'playing', null, { timeout: 15000 });
+const out = await p.evaluate(async () => {
+  const g = window.__game;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const res = { w: g.room.w, h: g.room.h, px: g.player.x, py: g.player.y };
+  g.spawnEnemy('sentinel', g.player.x + 300, g.player.y);
+  const s = g.enemies[g.enemies.length - 1];
+  s.x = g.player.x + 300;
+  s.y = g.player.y;
+  s.state = 'seek';
+  s.face = Math.PI;
+  s.seeRange = 1200;
+  res.afterSpawn = { x: s.x, y: s.y, st: s.state };
+  await wait(400);
+  res.after400 = { x: s.x, y: s.y, st: s.state, vx: s.vx, face: s.face };
+  await wait(500);
+  res.after900 = { x: s.x, y: s.y, st: s.state, vx: s.vx, sdbg: g.__sdbg, e0: g.__e0, sdbg2: g.__sdbg2 };
+  return res;
+});
+console.log(JSON.stringify(out, null, 1));
+await b.close();

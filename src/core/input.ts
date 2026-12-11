@@ -24,6 +24,9 @@ export class Input {
   private held = new Set<string>();
   private downEdge = new Set<string>();
   private upEdge = new Set<string>();
+  /** Keys pressed since the last consume, for one-shot actions that must not
+   *  drop when two presses land in the same frame. */
+  private queuedDown = new Set<string>();
 
   /** Pointer position in CSS pixels relative to the canvas. */
   px = 0;
@@ -182,6 +185,15 @@ export class Input {
   }
   wasPressed(code: string): boolean {
     return this.downEdge.has(code);
+  }
+
+  /** True once per press: consumes the press, so two taps in one frame both
+   *  register. Used for one-shot actions where a dropped tap is a dropped key.
+   */
+  consumePressed(code: string): boolean {
+    if (!this.queuedDown.has(code)) return false;
+    this.queuedDown.delete(code);
+    return true;
   }
 
   /** Movement axis, normalized. WASD/arrows, or the touch stick, or left stick. */
@@ -344,6 +356,7 @@ export class Input {
 
   /** Call at the end of each frame. */
   endFrame() {
+    for (const c of this.downEdge) this.queuedDown.add(c);
     this.downEdge.clear();
     this.upEdge.clear();
     this.tapped = false;
