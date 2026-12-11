@@ -1,0 +1,20 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
+const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
+const errs = [];
+p.on('pageerror', e => errs.push('PAGEERROR: '+e.message));
+await p.goto('http://127.0.0.1:4173/?auto=1', { waitUntil: 'domcontentloaded' });
+await p.waitForFunction(() => window.__game?.enemies?.length > 0, null, { timeout: 8000 }).catch(()=>{});
+await p.waitForTimeout(400);
+const before = await p.evaluate(() => { const g = window.__game; return { state:g.state, kills:g.kills, alive:g.enemies.filter(e=>e.alive).length, ehp:g.enemies.map(e=>e.hp) }; });
+console.log('BEFORE', JSON.stringify(before));
+// aim at enemy 0 and fire
+const pos = await p.evaluate(() => { const g=window.__game; const e=g.enemies[0]; const cam=g.cam||g.camera; return e?{ex:e.x,ey:e.y,px:g.player.x,py:g.player.y}:null; });
+console.log('POS', JSON.stringify(pos));
+await p.mouse.move(640, 360);
+await p.mouse.down(); await p.waitForTimeout(3000); await p.mouse.up();
+await p.waitForTimeout(300);
+const after = await p.evaluate(() => { const g=window.__game; return { kills:g.kills, score:g.score, alive:g.enemies.filter(e=>e.alive).length, ehp:g.enemies.map(e=>e.hp), ammo:g.player.ammo }; });
+console.log('AFTER', JSON.stringify(after));
+console.log('ERRS', errs.length?errs.join('\n'):'none');
+await b.close();

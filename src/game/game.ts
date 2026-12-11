@@ -3056,9 +3056,25 @@ export class Game {
     }
 
     if (this.timeScale < 0.9) {
+      // Bullet time: cool it and pull the saturation down so the slow moment
+      // reads as a held breath, then warm the edges like the photo's gold light.
+      const f = clamp((1 - this.timeScale) / 0.45, 0, 1);
       ctx.save();
-      ctx.globalAlpha = clamp((1 - this.timeScale) * 0.5, 0, 0.4);
+      ctx.globalAlpha = 0.16 * f;
+      ctx.globalCompositeOperation = 'saturation';
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.3 * f;
       ctx.fillStyle = '#0a1420';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+      const warm = ctx.createRadialGradient(
+        this.vw / 2, this.vh / 2, Math.min(this.vw, this.vh) * 0.2,
+        this.vw / 2, this.vh / 2, Math.max(this.vw, this.vh) * 0.75,
+      );
+      warm.addColorStop(0, 'rgba(255,214,150,0)');
+      warm.addColorStop(1, `rgba(255,206,140,${0.14 * f})`);
+      ctx.fillStyle = warm;
       ctx.fillRect(0, 0, this.vw, this.vh);
       ctx.restore();
     }

@@ -107,7 +107,8 @@ async function tick(page: Page, i: number) {
       const want = best.boss ? 200 : 240;
       const a = Math.atan2(best.y - p.y, best.x - p.x);
       const push = best.d < want - 50 ? -1 : best.d > want + 50 ? 1 : 0;
-      const orbit = Math.sin(frame / 70) * 0.8;
+      // Orbit gently, and stop orbiting once close so shots actually land.
+      const orbit = best.d > want + 60 ? Math.sin(frame / 70) * 0.8 : Math.sin(frame / 70) * 0.25;
       tx = p.x + Math.cos(a) * push * 120 + Math.cos(a + Math.PI / 2) * orbit * 120;
       ty = p.y + Math.sin(a) * push * 120 + Math.sin(a + Math.PI / 2) * orbit * 120;
     } else if (g.exit) {
