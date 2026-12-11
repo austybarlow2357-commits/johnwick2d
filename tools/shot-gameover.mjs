@@ -10,10 +10,14 @@ await p.evaluate(() => {
   g.kills = 17;
   g.roomsCleared = 3;
   g.bestCombo = 9;
+  g.runTime = 245;
   g.player.hp = 0;
   g.player.alive = false;
   g.newBest = true;
   g.best = 4242;
+  g.careerRuns = 14;
+  g.careerKills = 387;
+  g.careerDeepest = 7;
   g.state = 'gameover';
   g.gameOverT = 2;
 });

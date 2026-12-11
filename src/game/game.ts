@@ -137,6 +137,10 @@ export class Game {
   best = 0;
   /** True when the run that just ended beat the stored best. */
   newBest = false;
+  /** Lifetime totals across every run, persisted so the arena remembers you. */
+  careerRuns = 0;
+  careerKills = 0;
+  careerDeepest = 0;
 
   // --- timing ---------------------------------------------------------------
   hitStop = 0;
@@ -173,6 +177,11 @@ export class Game {
     this.seed = seedParam ? hashString(seedParam) : (Math.floor(Math.random() * 1e9) >>> 0);
     this.seedText = seedParam ?? formatSeed(this.seed);
     this.best = Number(localStorage.getItem('baba-yaga-best') ?? 0) || 0;
+    this.careerRuns = Number(localStorage.getItem('baba-yaga-runs') ?? 0) || 0;
+    this.careerKills = Number(localStorage.getItem('baba-yaga-kills') ?? 0) || 0;
+    this.careerDeepest = Number(localStorage.getItem('baba-yaga-deepest') ?? 0) || 0;
+    const savedDiff = Number(localStorage.getItem('baba-yaga-diff') ?? NaN);
+    if (Number.isInteger(savedDiff) && savedDiff >= 0 && savedDiff < DIFFS.length) this.diffIndex = savedDiff;
     const savedVol = Number(localStorage.getItem('baba-yaga-vol') ?? NaN);
     if (Number.isFinite(savedVol)) {
       this.volume = clamp(savedVol, 0, 1);
@@ -343,6 +352,14 @@ export class Game {
       this.muted = !this.muted;
       this.audio.setMuted(this.muted);
     }
+    if (this.input.wasPressed('Comma')) {
+      this.setVolume(this.volume - 0.05);
+      this.audio.ui();
+    }
+    if (this.input.wasPressed('Period')) {
+      this.setVolume(this.volume + 0.05);
+      this.audio.ui();
+    }
 
     switch (this.state) {
       case 'title': this.updateTitle(dt); break;
@@ -362,23 +379,15 @@ export class Game {
     this.camera.setZoomBias(Math.sin(this.titleT * 0.3) * 0.02);
     this.fx.update(dt);
     this.daisy.t += dt;
-    if (this.input.wasPressed('Digit1')) this.diffIndex = 0;
-    if (this.input.wasPressed('Digit2')) this.diffIndex = 1;
-    if (this.input.wasPressed('Digit3')) this.diffIndex = 2;
+    if (this.input.wasPressed('Digit1')) { this.diffIndex = 0; this.saveDiff(); }
+    if (this.input.wasPressed('Digit2')) { this.diffIndex = 1; this.saveDiff(); }
+    if (this.input.wasPressed('Digit3')) { this.diffIndex = 2; this.saveDiff(); }
 
-    // --- volume: drag the slider, or , and . step it ---
+    // --- volume: drag the slider, or , and . step it (handled globally) ---
     const grab = this.volumeGrab();
     const dragging = grab !== null && (this.input.btn('fire') || this.input.tapped);
     if (dragging) {
       this.setVolume(grab);
-      this.audio.ui();
-    }
-    if (this.input.wasPressed('Comma')) {
-      this.setVolume(this.volume - 0.05);
-      this.audio.ui();
-    }
-    if (this.input.wasPressed('Period')) {
-      this.setVolume(this.volume + 0.05);
       this.audio.ui();
     }
 
@@ -2226,6 +2235,12 @@ export class Game {
           this.newBest = true;
           localStorage.setItem('baba-yaga-best', String(this.best));
         }
+        this.careerRuns += 1;
+        this.careerKills += this.kills;
+        this.careerDeepest = Math.max(this.careerDeepest, this.room.floor);
+        localStorage.setItem('baba-yaga-runs', String(this.careerRuns));
+        localStorage.setItem('baba-yaga-kills', String(this.careerKills));
+        localStorage.setItem('baba-yaga-deepest', String(this.careerDeepest));
       }
     }
   }
@@ -3513,6 +3528,10 @@ export class Game {
     localStorage.setItem('baba-yaga-vol', String(this.volume));
   }
 
+  private saveDiff() {
+    localStorage.setItem('baba-yaga-diff', String(this.diffIndex));
+  }
+
   /** Is the pointer over the volume slider? Returns 0..1 when dragging. */
   private volumeGrab(): number | null {
     const s = this.volumeSlider();
@@ -3623,7 +3642,7 @@ export class Game {
     this.veil(ctx, 0.66);
     const cx = this.vw / 2;
     this.text(ctx, 'PAUSED', cx, this.vh / 2 - 40, { size: 54, color: '#f4f2ea', align: 'center', spacing: '8px' });
-    this.text(ctx, 'ESC TO RESUME  ·  R FOR A NEW RUN  ·  M TO MUTE', cx, this.vh / 2 + 6, {
+    this.text(ctx, 'ESC TO RESUME  ·  R FOR A NEW RUN  ·  M MUTE  ·  , . VOLUME', cx, this.vh / 2 + 6, {
       size: 13, color: '#9aa0ad', align: 'center', spacing: '2px',
     });
     this.text(ctx, `SCORE ${this.score}   ·   FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}   ·   KILLS ${this.kills}`, cx, this.vh / 2 + 34, {
@@ -3669,6 +3688,13 @@ export class Game {
       const pulse = 0.7 + Math.sin(this.gameOverT * 4) * 0.3;
       this.text(ctx, '★ NEW BEST ★', cx, this.vh / 2 + 152, {
         size: 22, color: '#f2d98a', align: 'center', spacing: '6px', alpha: pulse,
+      });
+    }
+
+    // The arena remembers: lifetime totals across every run.
+    if (this.careerRuns > 0) {
+      this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS  ·  DEEPEST FLOOR ${this.careerDeepest}`, cx, this.vh / 2 + 178, {
+        size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
       });
     }
 

@@ -443,6 +443,23 @@ test('the volume slider drags, the , and . keys step it, and it persists', async
   expect(afterReload).toBeCloseTo(higher, 5);
 });
 
+test('the chosen difficulty is remembered across reloads', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  expect((await snap(page)).state).toBe('title');
+
+  // Pick EXCOMMUNICADO (3) and confirm it sticks.
+  await page.keyboard.press('Digit3');
+  await page.waitForTimeout(80);
+  const chosen = await page.evaluate(() => window.__game.diffIndex);
+  expect(chosen).toBe(2);
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#boot')).toHaveCount(0);
+  const remembered = await page.evaluate(() => window.__game.diffIndex);
+  expect(remembered).toBe(2);
+});
+
 test('semi-auto guns take one click per shot; automatics run on the hold', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
