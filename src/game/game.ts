@@ -20,7 +20,7 @@ import { FX } from './fx.js';
 import { SnipeJob } from './snipe.js';
 import { clampToRoom, circleRect, propAt, rayHitProp, resolveCircleProps } from './physics.js';
 
-export type GameState = 'title' | 'playing' | 'paused' | 'gameover' | 'snipe';
+export type GameState = 'title' | 'playing' | 'paused' | 'gameover' | 'snipe' | 'dying';
 
 interface Glow {
   x: number;
@@ -193,6 +193,8 @@ export class Game {
   private achToasts: { name: string; sub: string; t: number; max: number }[] = [];
   private gunsEver = new Set<string>();
   gameOverT = 0;
+  /** The beat between the suit falling and the screen: slow motion, no input. */
+  dyingT = 0;
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
   private fadeState = '';
@@ -449,6 +451,7 @@ export class Game {
       case 'playing': this.updatePlaying(dt); break;
       case 'paused': this.updatePaused(dt); break;
       case 'gameover': this.updateGameOver(dt); break;
+      case 'dying': this.updateDying(dt); break;
       case 'snipe': this.updateSnipe(dt); break;
     }
 
@@ -605,6 +608,45 @@ export class Game {
       this.newRun((Math.random() * 1e9) >>> 0);
       this.state = 'playing';
       this.audio.startMusic();
+    }
+  }
+
+  /**
+   * The beat after the suit falls: the room keeps moving in slow motion —
+   * the shells still in the air land, the dead keep circling — then the
+   * screen takes over. No input lives here.
+   */
+  private updateDying(dt: number) {
+    this.slowT = 1;
+    this.dyingT -= dt;
+    this.timeScale = damp(this.timeScale, 0.3, 10, dt);
+    this.camera.setZoomBias((this.timeScale - 1) * 0.16);
+    this.audio.slow = clamp((1 - this.timeScale) / 0.6, 0, 1);
+    const sdt = dt * this.timeScale;
+    this.updateProps(sdt);
+    for (const e of this.enemies) this.updateEnemy(e, sdt);
+    this.updateBullets(sdt);
+    this.updatePickups(sdt);
+    this.updateDaisy(sdt);
+    this.fx.update(sdt);
+    // The callouts keep their clocks while the suit is falling.
+    if (this.banner) {
+      this.banner.t -= dt;
+      if (this.banner.t <= 0) this.banner = null;
+    }
+    if (this.grade) {
+      this.grade.t -= dt;
+      if (this.grade.t <= 0) this.grade = null;
+    }
+    if (this.streak) {
+      this.streak.t -= dt;
+      if (this.streak.t <= 0) this.streak = null;
+    }
+    this.camera.update(dt, { x: this.player.x, y: this.player.y });
+    if (this.dyingT <= 0) {
+      this.state = 'gameover';
+      this.gameOverT = 0;
+      this.timeScale = 1;
     }
   }
 
@@ -2401,8 +2443,13 @@ export class Game {
         p.hp = 0;
         this.audio.death();
         this.audio.stopMusic();
-        this.state = 'gameover';
-        this.gameOverT = 0;
+        // Death is not a cut. One beat of slow motion while the room keeps
+        // moving, then the screen.
+        this.state = 'dying';
+        this.dyingT = 1.15;
+        this.slowT = 1;
+        this.slowScale = 0.3;
+        this.camera.addPunch(0.15);
         this.decals?.blood(p.x, p.y, 2.6, dir);
         this.fx.blood(p.x, p.y, dir, 30, 1.4);
         if (this.score > this.best) {

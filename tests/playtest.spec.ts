@@ -1022,3 +1022,28 @@ test('the city sounds different in every biome', async ({ page }) => {
   expect(home.type).toBe('lowpass');
   expect(home.freq).toBeLessThan(600);
 });
+
+test('death is a beat of slow motion, not a cut', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const st = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.player.hp = 1;
+    g.player.iFrames = 0;
+    g.player.dashT = 0;
+    // The bot may have pocketed a MARKER on the way here; death gets no saves.
+    g.markers = 0;
+    g.hurtPlayer(5, 0);
+    return { state: g.state, slowScale: g.slowScale, dyingT: g.dyingT };
+  });
+  expect(st.state, 'the suit falls into a slow beat').toBe('dying');
+  expect(st.slowScale).toBeLessThanOrEqual(0.35);
+
+  // The beat ends on its own: the screen takes over.
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 5000 })
+    .toBe('gameover');
+});
