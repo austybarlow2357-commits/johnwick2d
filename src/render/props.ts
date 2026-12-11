@@ -24,7 +24,16 @@ export function roundRect(
 
 export function shade(hex: string, amt: number): string {
   if (!hex) hex = '#888888';
-  const n = parseInt(hex.slice(1), 16);
+  let n: number;
+  if (hex[0] === '#') {
+    n = parseInt(hex.slice(1), 16);
+  } else {
+    // propTint hands back rgb() strings; parse those too or every shade of
+    // them collapses to NaN and the prop draws black.
+    const m = hex.match(/(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+    if (!m) return hex;
+    n = ((+m[1]) << 16) | ((+m[2]) << 8) | +m[3];
+  }
   const r = clamp(((n >> 16) & 255) + amt, 0, 255);
   const g = clamp(((n >> 8) & 255) + amt, 0, 255);
   const b = clamp((n & 255) + amt, 0, 255);
@@ -73,7 +82,9 @@ export function propTint(kind: PropKind, biome: Biome): string {
     case 'mirror':
       return biome.metal;
     case 'sofa':
-      return shade(biome.accent, -18);
+      // Fabric, not a shadow and not candy: the house's wood tinted up reads
+      // as upholstery in every biome.
+      return shade(biome.wood, 46);
     case 'stool':
       // Leather seats catch the light: too dark and they read as cannonballs.
       return shade(biome.wood, 34);
@@ -112,7 +123,7 @@ export function themedDoor(
   const band = 34 * scale;
   const t = 12 * scale;
   const L = dw * 0.47;
-  const open = 0.95; // how far the leaves stand open, radians from the wall
+  const open = 0.62; // how far the leaves stand open, radians from the wall
 
   ctx.save();
   ctx.translate(x, y);
@@ -120,6 +131,23 @@ export function themedDoor(
   if (side === 's') ctx.rotate(Math.PI);
   else if (side === 'w') ctx.rotate(-Math.PI / 2);
   else if (side === 'e') ctx.rotate(Math.PI / 2);
+
+  // The swing of each leaf, drawn on the floor the way a floor plan marks a
+  // door: a quarter arc from the wall to where the leaf stands.
+  ctx.strokeStyle = shade(biome.wall, -34);
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 1.6 * scale;
+  for (const sideSign of [-1, 1]) {
+    const hx = sideSign * (dw / 2 - 4 * scale);
+    ctx.save();
+    ctx.translate(hx, 0);
+    ctx.beginPath();
+    if (sideSign < 0) ctx.arc(0, 0, L, 0, open);
+    else ctx.arc(0, 0, L, Math.PI - open, Math.PI);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
 
   // the recess in the wall
   ctx.fillStyle = shade(biome.wall ?? '#8a8d94', -56);
@@ -522,6 +550,45 @@ export function makeFloorCanvas(
       }
     }
     ctx.globalAlpha = 1;
+    // Framed art and sconces on the face the camera sees — a wall of a house
+    // hangs pictures; a slab does not.
+    const ART = ['#5a3a3a', '#3a4a5a', '#4a5a3a', '#6a5a2a'];
+    const faceY = p.y - p.h / 2 - p.height * 0.52;
+    if (horiz) {
+      const n = Math.max(1, Math.floor((p.w - 120) / 210));
+      for (let i = 0; i < n; i++) {
+        const ax = p.x - (n - 1) * 105 + i * 210;
+        ctx.fillStyle = shade(p.tint, -56);
+        rr(ctx, ax - 24, faceY - 16, 48, 32, 2);
+        ctx.fill();
+        ctx.fillStyle = ART[(p.id + i) % ART.length];
+        ctx.fillRect(ax - 19, faceY - 11, 38, 22);
+        ctx.fillStyle = 'rgba(255,255,255,0.14)';
+        ctx.fillRect(ax - 19, faceY - 11, 38, 7);
+      }
+    }
+    // Sconces: a bracket and a warm dot of light, one near each end.
+    const sconces: [number, number][] = horiz
+      ? [[p.x - p.w / 2 + 42, faceY], [p.x + p.w / 2 - 42, faceY]]
+      : [[p.x, faceY + 30], [p.x, p.y + p.h / 2 - 34]];
+    for (const [sx2, sy2] of sconces) {
+      ctx.fillStyle = shade(p.tint, -60);
+      ctx.fillRect(sx2 - 4, sy2 - 6, 8, 10);
+      const sg = ctx.createRadialGradient(sx2, sy2, 1, sx2, sy2, 30);
+      sg.addColorStop(0, biome.lightColor);
+      sg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save();
+      ctx.globalAlpha = 0.4;
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(sx2, sy2, 30, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#ffe9b8';
+      ctx.beginPath();
+      ctx.arc(sx2, sy2, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
     // end posts
     ctx.fillStyle = shade(p.tint, -58);
     if (horiz) {
@@ -707,13 +774,24 @@ function drawRug(
   ctx.lineWidth = 1.6;
   rr(ctx, z.x0 + 17, z.y0 + 17, w - 34, h - 34, 5);
   ctx.stroke();
-  // Medallion or a row of diamonds in the middle.
+  // Medallion or a row of diamonds in the middle — and a tall runner keeps
+  // its field plain, because a medallion in a corridor reads as a puddle.
   ctx.globalAlpha = 0.42;
   ctx.strokeStyle = border;
   ctx.lineWidth = 2.4;
   const cx = (z.x0 + z.x1) / 2;
   const cy = (z.y0 + z.y1) / 2;
-  if (w > h * 1.3) {
+  if (h > w * 1.2) {
+    // runner: a centre lozenge, nothing else
+    const s = Math.min(w * 0.3, 30);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - s);
+    ctx.lineTo(cx + s, cy);
+    ctx.lineTo(cx, cy + s);
+    ctx.lineTo(cx - s, cy);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (w > h * 1.3) {
     const n = 3;
     const s = Math.min(46, w / (n * 3.2));
     for (let i = 0; i < n; i++) {
@@ -1179,16 +1257,24 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
         ctx.fill();
         rr(ctx, x + w / 2 - 14, ty + 4, 13, h - 6, 6);
         ctx.fill();
+        // seat cushions: three padded rects, lighter than the frame
+        ctx.fillStyle = shade(p.tint, 10);
+        const cw = (w - 32) / 3;
+        for (let i = 0; i < 3; i++) {
+          rr(ctx, x - w / 2 + 16 + i * cw + 2, ty + 15, cw - 4, h - 22, 4);
+          ctx.fill();
+        }
         ctx.strokeStyle = shade(p.tint, -46);
-        ctx.globalAlpha = 0.55;
-        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.4;
+        ctx.lineWidth = 1.6;
         for (let i = 1; i < 3; i++) {
-          const px = x - w / 2 + 14 + ((w - 28) * i) / 3;
+          const px = x - w / 2 + 16 + cw * i;
           ctx.beginPath();
           ctx.moveTo(px, ty + 16);
-          ctx.lineTo(px, ty + h - 5);
+          ctx.lineTo(px, ty + h - 8);
           ctx.stroke();
         }
+        ctx.globalAlpha = 1;
       } else {
         rr(ctx, x - w / 2 + 1, ty + 2, 13, h - 4, 6);
         ctx.fill();
@@ -1197,6 +1283,12 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
         ctx.fill();
         rr(ctx, x - w / 2 + 4, ty + h - 14, w - 8, 13, 6);
         ctx.fill();
+        ctx.fillStyle = shade(p.tint, 10);
+        const ch = (h - 32) / 2;
+        for (let i = 0; i < 2; i++) {
+          rr(ctx, x - w / 2 + 15, ty + 16 + i * ch + 2, w - 22, ch - 4, 4);
+          ctx.fill();
+        }
       }
       ctx.globalAlpha = 1;
       break;

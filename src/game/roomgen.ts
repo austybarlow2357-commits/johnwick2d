@@ -26,6 +26,8 @@ interface LayoutCtx {
   props: Prop[];
   id: number;
   biome: Biome;
+  /** The room's index — side rooms dress themselves differently per room. */
+  index: number;
   /** Rooftops: no perimeter, an open sky. The furniture packs still fill them. */
   outdoor: boolean;
   /** The usable zones the structure cut out — rugs and dressing follow them. */
@@ -65,7 +67,7 @@ interface Zone {
   y1: number;
 }
 
-type Structure = 'chambers' | 'corridor' | 'split' | 'cross' | 'open';
+type Structure = 'chambers' | 'corridor' | 'split' | 'open';
 
 /** An interior wall segment, centred like every other prop. Architecture. */
 function wall(c: LayoutCtx, cx: number, cy: number, len: number, vertical: boolean) {
@@ -140,22 +142,53 @@ function buildStructure(c: LayoutCtx, s: Structure): Zone[] {
         { x0: w * 0.56 + 70, y0: 110, x1: w - 110, y1: h * 0.44 - 70 },
       ];
     }
-    case 'cross': {
-      // Four stub walls around a central plaza — cover lanes, not a box.
-      wall(c, w * 0.32, h * 0.2, h * 0.32, true);
-      wall(c, w * 0.68, h * 0.8, h * 0.32, true);
-      wall(c, w * 0.22, h * 0.56, w * 0.26, false);
-      wall(c, w * 0.78, h * 0.44, w * 0.26, false);
-      return [{ x0: 110, y0: 110, x1: w - 110, y1: h - 110 }];
-    }
     default:
       return [{ x0: 110, y0: 110, x1: w - 110, y1: h - 110 }];
   }
 }
 
+/**
+ * The structure of a room is authored, not rolled: the opening room is the
+ * hotel lobby, boss rooms are grand halls, and everything between walks the
+ * player through a house — side chambers, a front hall with back rooms, then
+ * a corridor — in a fixed cycle. Every room of the same kind is the same
+ * plan, so a run reads as one building instead of a bag of rooms.
+ */
+function structureFor(index: number, isBoss: boolean): Structure {
+  if (isBoss) return 'open';
+  if (index === 0) return 'split';
+  const CYCLE: Structure[] = ['chambers', 'split', 'corridor'];
+  return CYCLE[(index - 1) % CYCLE.length];
+}
+
 // ---------------------------------------------------------------------------
-// furniture helpers — rows and grids, so nothing is ever "randomly placed"
+// furniture helpers — walls first, always
 // ---------------------------------------------------------------------------
+
+/**
+ * Places a prop against a zone wall at fraction t (0..1) along the wall,
+ * hugging it. The floor-plan rule of the whole game: furniture lives against
+ * the walls, and the middle of a room is for walking and fighting. Callers
+ * swap w/h when hugging a side wall so the prop faces the room.
+ */
+function hug(
+  c: LayoutCtx, z: Zone, side: 'n' | 's' | 'e' | 'w', t: number,
+  kind: Prop['kind'], w: number, h: number, height: number,
+  opts: Partial<Prop> & { force?: boolean } = {},
+) {
+  const inset = 52;
+  const zw = z.x1 - z.x0;
+  const zh = z.y1 - z.y0;
+  if (side === 'n') return add(c, kind, z.x0 + zw * t, z.y0 + inset, w, h, height, opts);
+  if (side === 's') return add(c, kind, z.x0 + zw * t, z.y1 - inset, w, h, height, opts);
+  if (side === 'w') return add(c, kind, z.x0 + inset, z.y0 + zh * t, w, h, height, opts);
+  return add(c, kind, z.x1 - inset, z.y0 + zh * t, w, h, height, opts);
+}
+
+/** The point m pixels inside a zone's corner (sx, sy ∈ {-1, 1}). */
+function cornerPt(z: Zone, sx: number, sy: number, m = 90) {
+  return { x: sx > 0 ? z.x1 - m : z.x0 + m, y: sy > 0 ? z.y1 - m : z.y0 + m };
+}
 
 function row(
   c: LayoutCtx, x: number, y: number, n: number, dx: number, dy: number,
@@ -191,217 +224,297 @@ function sofaSet(c: LayoutCtx, x: number, y: number) {
   add(c, 'plant', x - 130, y, 42, 42, 20, { destructible: true, hp: 26 });
 }
 
+/** Door surrounds: a pillar standing at each end of a wide interior doorway. */
+function doorSurround(c: LayoutCtx, g: { x: number; y: number; vertical: boolean; width: number }) {
+  const off = g.width / 2 + 46;
+  for (const s of [-1, 1]) {
+    const x = g.vertical ? g.x : g.x + s * off;
+    const y = g.vertical ? g.y + s * off : g.y;
+    add(c, 'pillar', x, y, 52, 52, 74, { force: true });
+  }
+}
+
+/**
+ * A shallow band (a corridor run) gets low dressing only — a table row and a
+ * plant pair — because the deep furniture of the packs does not fit in it.
+ */
+function shallowDress(c: LayoutCtx, z: Zone) {
+  const cx = (z.x0 + z.x1) / 2;
+  const cy = (z.y0 + z.y1) / 2;
+  row(c, cx - 160, cy, 3, 160, 0, 'table', 84, 60, 15, { destructible: true, hp: 34 });
+  plantPair(c, cx, cy, 265);
+}
+
+/**
+ * Dresses a side room (a chamber, a back room) as an authored plan of its own:
+ * a waiting lounge, a study, or a service room — the variant walks with the
+ * room index so every room of a house gets a different, fixed dressing.
+ */
+function dressSideRoom(c: LayoutCtx, z: Zone | undefined, zi: number) {
+  if (!z) return;
+  const variant = (c.index + zi) % 3;
+  const horiz = z.x1 - z.x0 >= z.y1 - z.y0;
+  const cx = (z.x0 + z.x1) / 2;
+  const cy = (z.y0 + z.y1) / 2;
+  if (variant === 0) {
+    // A waiting lounge: the sofa against the long wall, a console before it.
+    if (horiz) {
+      add(c, 'sofa', cx, z.y0 + 56, 150, 50, 22);
+      add(c, 'table', cx, z.y0 + 168, 96, 52, 16, { destructible: true, hp: 34 });
+    } else {
+      add(c, 'sofa', z.x0 + 56, cy, 50, 150, 22);
+      add(c, 'table', z.x0 + 168, cy, 52, 96, 16, { destructible: true, hp: 34 });
+    }
+    const p = cornerPt(z, 1, 1, 78);
+    add(c, 'plant', p.x, p.y, 44, 44, 22, { destructible: true, hp: 28 });
+  } else if (variant === 1) {
+    // A study: the desk against the north wall, the bookcase on a side wall.
+    add(c, 'desk', cx, z.y0 + 62, 150, 56, 28);
+    add(c, 'stool', cx, z.y0 + 152, 30, 30, 18);
+    add(c, 'counter', z.x1 - 54, cy + 30, 44, 180, 40);
+    const p = cornerPt(z, -1, 1, 78);
+    add(c, 'plant', p.x, p.y, 44, 44, 22, { destructible: true, hp: 28 });
+  } else {
+    // A service room: crates stacked along one wall, a work table opposite.
+    row(c, z.x0 + 92, z.y0 + 62, 3, 84, 0, 'crate', 52, 52, 36, { destructible: true, hp: 40 });
+    add(c, 'barrel', z.x0 + 92 + 2 * 84 + 58, z.y0 + 66, 42, 42, 38, { destructible: true, hp: 36 });
+    add(c, 'table', cx, z.y1 - 92, 96, 56, 16, { destructible: true, hp: 34 });
+  }
+}
+
 // ---------------------------------------------------------------------------
-// furniture packs — one per biome, three per biome. Each fills the zones the
-// walls cut out with furniture that belongs in that kind of place.
+// furniture packs — one per biome, three per biome. Each is an authored plan:
+// furniture hugs the walls of the zones the structure cut out, the middle of
+// each room stays open, and side rooms get their own dressing.
 // ---------------------------------------------------------------------------
 
 type Pack = (c: LayoutCtx, z: Zone[]) => void;
 
-/** Hotel lobby: a staff desk, luggage, a lounge, and doors flanked by plants. */
+/** Hotel lobby: a staffed reception against the wall, a lounge to wait in. */
 const lobbyPack: Pack = (c, z) => {
   const front = z[0];
   const cx = (front.x0 + front.x1) / 2;
-  // The reception desk, staffed side against the back wall.
-  const dx = cx + (front.x1 - front.x0) * 0.18;
-  const dy = front.y0 + 96;
-  add(c, 'desk', dx, dy, 320, 62, 30);
-  row(c, dx - 74, dy - 66, 2, 74, 0, 'stool', 30, 30, 18);
-  add(c, 'crate', dx + 208, dy + 16, 54, 54, 36);
-  add(c, 'crate', dx + 258, dy + 22, 44, 44, 30);
-  add(c, 'barrel', dx + 232, dy + 58, 40, 40, 34);
-  // A lounge to wait in.
-  sofaSet(c, front.x0 + 240, (front.y0 + front.y1) / 2 + 40);
-  // The doors get plants, symmetric, and the middle gets a chandelier.
-  plantPair(c, cx - 40, front.y1 - 60, 150);
-  chandelier(c, cx - 60, (front.y0 + front.y1) / 2 - 40);
-  // Pillars flanking the doorway through to the back rooms.
-  add(c, 'pillar', c.w * 0.5 - 190, c.h * 0.44 - 6, 56, 56, 74);
-  add(c, 'pillar', c.w * 0.5 + 190, c.h * 0.44 - 6, 56, 56, 74);
-  // Side chambers get waiting chairs and a console table.
-  for (const side of [z[1], z[2]]) {
-    if (!side) continue;
-    const sx = (side.x0 + side.x1) / 2;
-    const sy = (side.y0 + side.y1) / 2;
-    row(c, sx - 60, side.y0 + 90, 2, 60, 0, 'stool', 32, 32, 19);
-    add(c, 'table', sx, sy + 60, 110, 46, 16);
-    plantPair(c, sx, side.y1 - 70, 90);
-  }
+  const cy = (front.y0 + front.y1) / 2;
+  // The reception desk against the east wall, its stools behind it, luggage
+  // stacked in the corner — a desk you can see the whole room from.
+  hug(c, front, 'e', 0.32, 'desk', 62, 300, 30);
+  hug(c, front, 'e', 0.19, 'stool', 30, 30, 18);
+  hug(c, front, 'e', 0.47, 'stool', 30, 30, 18);
+  const se = cornerPt(front, 1, 1, 96);
+  add(c, 'crate', se.x, se.y, 54, 54, 36, { destructible: true, hp: 40 });
+  add(c, 'crate', se.x - 58, se.y + 8, 44, 44, 30, { destructible: true, hp: 36 });
+  add(c, 'barrel', se.x - 18, se.y + 58, 40, 40, 34, { destructible: true, hp: 36 });
+  // The lounge, set back from the west wall on its rug.
+  sofaSet(c, front.x0 + 235, cy);
+  // The front door gets plants, symmetric.
+  plantPair(c, c.w * 0.5, front.y1 - 64, 175);
+  chandelier(c, cx - 40, cy - 20);
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** A bar: U-shaped counter with stools, tables in rows, a piano in the corner. */
+/** A bar: the U tucked into the east corner, dining tables on the west. */
 const barPack: Pack = (c, z) => {
   const main = z[0];
   const cx = (main.x0 + main.x1) / 2;
   const cy = (main.y0 + main.y1) / 2;
-  add(c, 'counter', cx + 130, cy - 40, 320, 56, 34);
-  add(c, 'counter', cx + 262, cy + 66, 56, 150, 34);
-  // Stools in a neat row down the front of the bar.
-  row(c, cx + 20, cy + 34, 4, 66, 0, 'stool', 30, 30, 19);
-  // Dining tables in a grid on the far side.
-  grid(c, main.x0 + 120, main.y0 + 110, 2, 2, 150, 170, 'table', 92, 64, 16, {
+  // The bar itself: the long counter against the east wall with a return at
+  // its foot, and the stools in a neat row down the front of it. The counter
+  // is as long as the room allows, so the U closes in every plan.
+  const barLen = clamp((main.y1 - main.y0) * 0.45, 200, 340);
+  hug(c, main, 'e', 0.38, 'counter', 56, barLen, 34);
+  const footY = main.y0 + (main.y1 - main.y0) * 0.38 + barLen / 2 + 28;
+  add(c, 'counter', main.x1 - 176, footY, 220, 56, 34);
+  row(c, main.x1 - 134, main.y0 + 150, 4, 0, 74, 'stool', 30, 30, 19);
+  // Dining tables on the far side, in a grid with aisles between.
+  grid(c, main.x0 + 130, main.y0 + 130, 2, 2, 170, 200, 'table', 92, 64, 16, {
     destructible: true, hp: 34,
   });
-  add(c, 'piano', main.x1 - 130, main.y0 + 110, 150, 92, 44, { tint: '#191a20' });
+  // The piano in the north-west corner, against the wall.
+  const nw = cornerPt(main, -1, -1, 108);
+  add(c, 'piano', nw.x + 34, nw.y + 12, 150, 92, 44, { tint: '#191a20' });
   chandelier(c, cx, cy);
-  plantPair(c, main.x0 + 70, main.y1 - 80, 60);
-  for (const side of [z[1], z[2]]) {
-    if (!side) continue;
-    grid(c, side.x0 + 90, side.y0 + 120, 2, 1, 140, 0, 'table', 88, 62, 16, { destructible: true, hp: 34 });
-    plantPair(c, (side.x0 + side.x1) / 2, side.y1 - 80, 80);
-  }
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** Ballroom: mirrors along the wall, a row of chandeliers, open floor. */
+/** Ballroom: mirrors along the north wall, a chandelier row, open floor. */
 const ballroomPack: Pack = (c, z) => {
   const main = z[0];
   const cx = (main.x0 + main.x1) / 2;
   const cy = (main.y0 + main.y1) / 2;
-  row(c, main.x0 + 120, main.y0 + 26, 4, (main.x1 - main.x0 - 240) / 3, 0, 'mirror', 150, 20, 52, {
-    destructible: true, hp: 46,
-  });
+  const mx0 = main.x0 + 140;
+  const span = main.x1 - main.x0 - 280;
+  for (let i = 0; i < 4; i++) {
+    add(c, 'mirror', mx0 + (span * i) / 3, main.y0 + 36, 150, 20, 52, { destructible: true, hp: 46 });
+  }
   row(c, cx - 240, cy, 3, 240, 0, 'chandelier', 90, 90, 140, {
     solid: false, blocksBullets: true, destructible: true, hp: 40,
   });
-  add(c, 'piano', main.x0 + 140, main.y1 - 120, 150, 92, 44, { tint: '#191a20' });
-  for (const sx of [-1, 1]) {
-    add(c, 'statue', cx + sx * (main.x1 - main.x0) * 0.4, cy + (sx > 0 ? 140 : -140), 54, 54, 46, {
-      destructible: true, hp: 70,
-    });
+  // The orchestra corner in the south-west, statues flanking the north-east.
+  const sw = cornerPt(main, -1, 1, 118);
+  add(c, 'piano', sw.x + 36, sw.y - 12, 150, 92, 44, { tint: '#191a20' });
+  for (const sy of [-1, 1]) {
+    const p = cornerPt(main, 1, sy, 88);
+    add(c, 'statue', p.x, p.y, 54, 54, 46, { destructible: true, hp: 70 });
   }
-  plantPair(c, main.x0 + 80, main.y0 + 90, 40);
-  plantPair(c, main.x1 - 80, main.y1 - 90, 40);
+  plantPair(c, main.x0 + 88, main.y1 - 76, 46);
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** A garden: plants in rows, a statue centred, low tables among the beds. */
+/** A garden: hedge rows on the walls, a statue on the centre rug. */
 const gardenPack: Pack = (c, z) => {
   const main = z[0];
   const cx = (main.x0 + main.x1) / 2;
   const cy = (main.y0 + main.y1) / 2;
-  grid(c, main.x0 + 110, main.y0 + 120, 3, 2, (main.x1 - main.x0 - 220) / 2, (main.y1 - main.y0 - 240) / 1, 'plant', 48, 48, 24, {
+  row(c, main.x0 + 110, main.y0 + 46, 4, (main.x1 - main.x0 - 220) / 3, 0, 'plant', 48, 48, 24, {
+    destructible: true, hp: 30,
+  });
+  row(c, main.x0 + 110, main.y1 - 46, 4, (main.x1 - main.x0 - 220) / 3, 0, 'plant', 48, 48, 24, {
     destructible: true, hp: 30,
   });
   add(c, 'statue', cx, cy, 60, 60, 52, { destructible: true, hp: 80 });
   for (const sx of [-1, 1]) {
-    add(c, 'railing', cx + sx * 130, cy, 16, 200, 30);
+    add(c, 'railing', cx + sx * 150, cy, 16, 210, 30);
   }
-  row(c, cx - 150, cy + 190, 3, 150, 0, 'table', 84, 60, 15, { destructible: true, hp: 34 });
+  row(c, cx - 160, cy + 210, 3, 160, 0, 'table', 84, 60, 15, { destructible: true, hp: 34 });
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** Noodle bar: a short counter with stools, small tables, a sign. */
+/** Noodle bar: the counter along the north wall, tables on the west wall. */
 const noodlePack: Pack = (c, z) => {
   const main = z[0];
   const cx = (main.x0 + main.x1) / 2;
   const cy = (main.y0 + main.y1) / 2;
-  add(c, 'counter', cx, main.y0 + 110, 360, 54, 32);
-  row(c, cx - 120, main.y0 + 196, 4, 80, 0, 'stool', 30, 30, 19);
-  grid(c, main.x0 + 130, cy + 40, 3, 1, 160, 0, 'table', 76, 60, 15, { destructible: true, hp: 34 });
-  add(c, 'sign', cx + 240, main.y0 + 90, 60, 26, 40, { solid: false });
-  plantPair(c, main.x1 - 90, main.y1 - 90, 50);
-  chandelier(c, cx, cy + 60);
+  add(c, 'counter', cx + 60, main.y0 + 52, 380, 54, 32);
+  row(c, cx - 90, main.y0 + 142, 5, 76, 0, 'stool', 30, 30, 19);
+  row(c, main.x0 + 52, cy - 60, 3, 0, 130, 'table', 60, 76, 15, { destructible: true, hp: 34 });
+  add(c, 'sign', cx + 60, main.y0 + 26, 60, 26, 40, { solid: false });
+  const se = cornerPt(main, 1, 1, 88);
+  add(c, 'plant', se.x, se.y, 46, 46, 22, { destructible: true, hp: 28 });
+  chandelier(c, cx, cy + 40);
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** Karaoke room: a stage, mirrors, and table clusters facing it. */
+/** Karaoke room: the stage against the north wall, tables facing it. */
 const karaokePack: Pack = (c, z) => {
   const main = z[0];
   const cx = (main.x0 + main.x1) / 2;
-  add(c, 'counter', cx, main.y0 + 90, 340, 70, 26); // the stage
-  add(c, 'sign', cx, main.y0 + 40, 90, 24, 46, { solid: false });
-  row(c, main.x0 + 110, main.y0 + 26, 3, (main.x1 - main.x0 - 220) / 2, 0, 'mirror', 140, 20, 52, {
-    destructible: true, hp: 46,
-  });
-  grid(c, main.x0 + 170, main.y0 + 210, 3, 2, 250, 170, 'table', 92, 64, 16, { destructible: true, hp: 34 });
-  chandelier(c, cx, (main.y0 + main.y1) / 2 + 40);
-  plantPair(c, main.x0 + 80, main.y1 - 80, 50);
-  plantPair(c, main.x1 - 80, main.y1 - 80, 50);
+  add(c, 'counter', cx, main.y0 + 62, 360, 70, 26); // the stage
+  add(c, 'sign', cx, main.y0 + 24, 90, 24, 46, { solid: false });
+  // Mirrors on the side walls flanking the stage.
+  for (const sx of [-1, 1]) {
+    add(c, 'mirror', sx < 0 ? main.x0 + 26 : main.x1 - 26, (main.y0 + main.y1) / 2, 20, 160, 52, {
+      destructible: true, hp: 46,
+    });
+  }
+  grid(c, main.x0 + 190, main.y0 + 250, 3, 2, 240, 190, 'table', 92, 64, 16, { destructible: true, hp: 34 });
+  chandelier(c, cx, (main.y0 + main.y1) / 2 + 60);
+  plantPair(c, main.x0 + 88, main.y1 - 74, 46);
+  plantPair(c, main.x1 - 88, main.y1 - 74, 46);
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** Motorpool: crates and barrels stacked along the walls, cars in a row. */
+/** Motorpool: stores along the walls, cars in bays, a workbench. */
 const motorpoolPack: Pack = (c, z) => {
   const main = z[0];
-  row(c, main.x0 + 90, main.y0 + 60, 5, 96, 0, 'crate', 54, 54, 36, { destructible: true, hp: 40 });
-  row(c, main.x0 + 120, main.y1 - 70, 4, 88, 0, 'barrel', 44, 44, 40, { destructible: true, hp: 36 });
-  add(c, 'car', (main.x0 + main.x1) / 2 - 60, (main.y0 + main.y1) / 2 + 40, 190, 96, 48, { tint: '#3b4450' });
-  add(c, 'car', (main.x0 + main.x1) / 2 + 170, (main.y0 + main.y1) / 2 + 40, 190, 96, 48, { tint: '#4a3b3b' });
-  add(c, 'counter', main.x1 - 90, (main.y0 + main.y1) / 2 - 120, 56, 200, 32); // workbench
-  add(c, 'railing', (main.x0 + main.x1) / 2, main.y0 + 170, 340, 16, 30);
+  const cx = (main.x0 + main.x1) / 2;
+  const cy = (main.y0 + main.y1) / 2;
+  row(c, main.x0 + 100, main.y0 + 56, 5, 96, 0, 'crate', 54, 54, 36, { destructible: true, hp: 40 });
+  row(c, main.x0 + 130, main.y1 - 62, 4, 88, 0, 'barrel', 44, 44, 40, { destructible: true, hp: 36 });
+  add(c, 'car', cx - 130, cy - 60, 190, 96, 48, { tint: '#3b4450' });
+  add(c, 'car', cx + 130, cy - 60, 190, 96, 48, { tint: '#4a3b3b' });
+  add(c, 'railing', cx, cy + 46, 560, 16, 30); // the bay line
+  hug(c, main, 'e', 0.5, 'counter', 52, 220, 34); // the workbench
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** Office floor: desks in facing rows, a meeting table, shelves. */
+/** Office floor: facing desk rows with an aisle, filing against the wall. */
 const officePack: Pack = (c, z) => {
   const main = z[0];
-  // Two facing rows of desks with an aisle between — an office, not clutter.
-  grid(c, main.x0 + 130, main.y0 + 120, 3, 2, 190, 210, 'desk', 140, 58, 28);
-  add(c, 'counter', main.x1 - 80, (main.y0 + main.y1) / 2, 52, 240, 40); // shelving
-  for (const side of [z[1], z[2]]) {
-    if (!side) continue;
-    const sx = (side.x0 + side.x1) / 2;
-    const sy = (side.y0 + side.y1) / 2;
-    add(c, 'table', sx, sy, 190, 104, 18);
-    row(c, sx - 90, sy - 84, 3, 90, 0, 'stool', 30, 30, 19);
-    row(c, sx - 90, sy + 84, 3, 90, 0, 'stool', 30, 30, 19);
-  }
-  plantPair(c, main.x0 + 80, main.y1 - 80, 50);
+  grid(c, main.x0 + 150, main.y0 + 130, 3, 2, 200, 220, 'desk', 140, 58, 28);
+  hug(c, main, 'e', 0.5, 'counter', 48, 260, 42); // filing cabinets
+  const se = cornerPt(main, 1, 1, 82);
+  add(c, 'plant', se.x, se.y, 44, 44, 22, { destructible: true, hp: 28 });
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** The vault: a ring of crates around heavy doors, light only from above. */
+/** The vault: crate stacks in the corners, a statue on the centre rug. */
 const vaultPack: Pack = (c, z) => {
   const main = z[0];
   const cx = (main.x0 + main.x1) / 2;
   const cy = (main.y0 + main.y1) / 2;
   for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
-    add(c, 'crate', cx + ox * 200, cy + oy * 150, 56, 56, 38, { destructible: true, hp: 42 });
-    add(c, 'barrel', cx + ox * 260, cy + oy * 90, 44, 44, 40, { destructible: true, hp: 36 });
+    const p = cornerPt(main, ox, oy, 96);
+    add(c, 'crate', p.x, p.y, 56, 56, 38, { destructible: true, hp: 42 });
+    add(c, 'crate', p.x - ox * 62, p.y + oy * 10, 56, 56, 38, { destructible: true, hp: 42 });
+    add(c, 'barrel', p.x - ox * 8, p.y + oy * 60, 44, 44, 40, { destructible: true, hp: 36 });
   }
   add(c, 'statue', cx, cy, 58, 58, 50, { destructible: true, hp: 80 });
-  add(c, 'railing', cx, cy - 230, 380, 16, 30);
-  add(c, 'railing', cx, cy + 230, 380, 16, 30);
+  add(c, 'railing', cx, cy - 210, 380, 16, 30);
+  add(c, 'railing', cx, cy + 210, 380, 16, 30);
   chandelier(c, cx, cy);
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** Paris salon: sofa clusters, mirrors, and a chandelier row. */
+/** Paris salon: conversations along the side walls, a clear middle. */
 const salonPack: Pack = (c, z) => {
   const main = z[0];
   const cx = (main.x0 + main.x1) / 2;
   const cy = (main.y0 + main.y1) / 2;
-  sofaSet(c, main.x0 + 200, cy - 120);
-  sofaSet(c, main.x1 - 200, cy + 120);
-  row(c, cx - 200, main.y0 + 30, 3, 200, 0, 'mirror', 140, 20, 52, { destructible: true, hp: 46 });
+  sofaSet(c, main.x0 + 195, cy - 110);
+  sofaSet(c, main.x1 - 195, cy + 110);
+  row(c, cx - 200, main.y0 + 34, 3, 200, 0, 'mirror', 140, 20, 52, { destructible: true, hp: 46 });
   row(c, cx - 180, cy, 2, 360, 0, 'chandelier', 90, 90, 140, {
     solid: false, blocksBullets: true, destructible: true, hp: 40,
   });
-  add(c, 'piano', cx, main.y1 - 110, 150, 92, 44, { tint: '#191a20' });
+  add(c, 'piano', cx + 190, main.y1 - 62, 150, 92, 44, { tint: '#191a20' });
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** Gallery: statues and mirrors on an alternating rhythm, benches between. */
+/** Gallery: mirrors on the north wall, statues on the centre axis. */
 const galleryPack: Pack = (c, z) => {
   const main = z[0];
-  row(c, main.x0 + 120, main.y0 + 30, 4, (main.x1 - main.x0 - 240) / 3, 0, 'mirror', 130, 20, 52, {
-    destructible: true, hp: 46,
-  });
-  row(c, main.x0 + 160, (main.y0 + main.y1) / 2, 3, (main.x1 - main.x0 - 320) / 2, 0, 'statue', 50, 50, 46, {
-    destructible: true, hp: 70,
-  });
-  row(c, main.x0 + 200, (main.y0 + main.y1) / 2 + 130, 3, (main.x1 - main.x0 - 400) / 2, 0, 'stool', 90, 34, 20);
-  chandelier(c, (main.x0 + main.x1) / 2, main.y0 + 160);
-  chandelier(c, (main.x0 + main.x1) / 2, main.y1 - 160);
+  const cx = (main.x0 + main.x1) / 2;
+  const cy = (main.y0 + main.y1) / 2;
+  const mx0 = main.x0 + 130;
+  const span = main.x1 - main.x0 - 260;
+  for (let i = 0; i < 4; i++) {
+    add(c, 'mirror', mx0 + (span * i) / 3, main.y0 + 32, 130, 20, 52, { destructible: true, hp: 46 });
+  }
+  row(c, cx - 300, cy, 3, 300, 0, 'statue', 50, 50, 46, { destructible: true, hp: 70 });
+  row(c, cx - 300, cy + 124, 3, 300, 0, 'stool', 90, 34, 20);
+  chandelier(c, cx, main.y0 + 170);
+  chandelier(c, cx, main.y1 - 170);
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
-/** Mirror room: mirrored walls and a centrepiece — sightlines everywhere. */
+/** Mirror room: glass on the side walls, statues guarding the ends. */
 const mirrorPack: Pack = (c, z) => {
   const main = z[0];
   const cx = (main.x0 + main.x1) / 2;
   const cy = (main.y0 + main.y1) / 2;
-  for (let i = 0; i < 3; i++) {
-    const y = main.y0 + 90 + i * ((main.y1 - main.y0 - 180) / 2);
-    for (const sx of [-1, 1]) {
-      add(c, 'mirror', cx + sx * (main.x1 - main.x0) * 0.24, y, 150, 20, 52, { destructible: true, hp: 46 });
+  for (const sx of [-1, 1]) {
+    for (let i = 0; i < 2; i++) {
+      const y = main.y0 + 140 + (i * (main.y1 - main.y0 - 280)) / 1;
+      add(c, 'mirror', sx < 0 ? main.x0 + 28 : main.x1 - 28, y, 20, 150, 52, { destructible: true, hp: 46 });
     }
   }
   chandelier(c, cx, cy);
-  for (const sx of [-1, 1]) {
-    add(c, 'statue', cx + sx * (main.x1 - main.x0) * 0.38, cy, 54, 54, 46, { destructible: true, hp: 70 });
+  for (const sy of [-1, 1]) {
+    add(c, 'statue', cx, sy < 0 ? main.y0 + 62 : main.y1 - 62, 54, 54, 46, { destructible: true, hp: 70 });
   }
+  dressSideRoom(c, z[1], 1);
+  dressSideRoom(c, z[2], 2);
 };
 
 /** The boss arena: open floor, corner pillars, railings to read the edges. */
@@ -409,11 +522,11 @@ const bossPack: Pack = (c, z) => {
   const main = z[0];
   const cx = (main.x0 + main.x1) / 2;
   const cy = (main.y0 + main.y1) / 2;
-  add(c, 'railing', cx, main.y0 + 60, 420, 16, 30);
-  add(c, 'railing', cx, main.y1 - 60, 420, 16, 30);
+  add(c, 'railing', cx, main.y0 + 56, 420, 16, 30);
+  add(c, 'railing', cx, main.y1 - 56, 420, 16, 30);
   for (const sx of [-1, 1]) {
-    add(c, 'pillar', cx + sx * (main.x1 - main.x0) * 0.4, cy, 54, 54, 70);
-    add(c, 'plant', cx + sx * (main.x1 - main.x0) * 0.36, cy + (sx > 0 ? 200 : -200), 44, 44, 20, {
+    add(c, 'pillar', cx + sx * (main.x1 - main.x0) * 0.42, cy, 54, 54, 70);
+    add(c, 'plant', cx + sx * (main.x1 - main.x0) * 0.36, cy + (sx > 0 ? 210 : -210), 44, 44, 20, {
       destructible: true, hp: 26,
     });
   }
@@ -487,71 +600,75 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
   const isBoss = (index + 1) % BOSS_EVERY === 0;
   const rng = new RNG((seed + index * 7919) >>> 0);
 
-  // Room shape follows the structure: corridors run wide, splits run tall.
-  let structure: Structure;
-  let w: number;
-  let h: number;
+  // The house is built on a fixed grid: rooms of the same kind are the same
+  // size, so doors and corridors line up from room to room. Boss rooms grow.
+  const structure = structureFor(index, isBoss);
+  const DIMS: Record<Structure, [number, number]> = {
+    chambers: [1560, 1000],
+    corridor: [1560, 1000],
+    split: [1400, 1120],
+    open: [1660, 1240],
+  };
+  let [w, h] = DIMS[structure];
   if (isBoss) {
-    structure = 'open';
-    w = 1340 + Math.min(300, index * 20);
-    h = 1040 + Math.min(220, index * 14);
-  } else if (index === 0) {
-    // The opening room is always the hotel lobby.
-    structure = 'split';
-    w = 1360;
-    h = 1120;
-  } else {
-    const pick = rng.pick(['chambers', 'corridor', 'split', 'cross'] as Structure[]);
-    structure = pick;
-    if (pick === 'chambers' || pick === 'corridor') {
-      w = 1560 + Math.min(300, index * 18);
-      h = 880 + Math.min(200, index * 12);
-    } else {
-      w = 1320 + Math.min(260, index * 16);
-      h = 1080 + Math.min(200, index * 12);
-    }
+    w += Math.min(300, index * 20);
+    h += Math.min(220, index * 14);
   }
 
   // Rooftops: the run ends on an open sky, so every side is a door and the
   // perimeter wall steps down to a knee-high ledge.
   const outdoor = index > 0 && (index + 1) % 10 === 0;
 
-  // Doors sit on the outer wall, aligned with where the structure leads.
+  // Doors sit on the outer wall, aligned with where the structure leads:
+  // through-rooms get doors on opposite walls on the same axis, so the walk
+  // through a room is a straight line — the way a house is walked.
   const doors: Room['doors'] = [];
   if (outdoor || isBoss || structure === 'open') {
     doors.push({ x: w / 2, y: 17, side: 'n' });
     doors.push({ x: w / 2, y: h - 17, side: 's' });
     doors.push({ x: 17, y: h / 2, side: 'w' });
     doors.push({ x: w - 17, y: h / 2, side: 'e' });
-  } else if (structure === 'chambers' || structure === 'corridor') {
+  } else if (structure === 'split') {
+    // The front hall: the front door and the door through to the house,
+    // both on the centre axis.
+    doors.push({ x: w * 0.5, y: h - 17, side: 's' });
+    doors.push({ x: w * 0.5, y: 17, side: 'n' });
+  } else {
     doors.push({ x: 17, y: h * 0.5, side: 'w' });
     doors.push({ x: w - 17, y: h * 0.5, side: 'e' });
-  } else if (structure === 'split') {
-    doors.push({ x: w * 0.5, y: h - 17, side: 's' });
-    doors.push({ x: w * 0.26, y: 17, side: 'n' });
-    doors.push({ x: w * 0.8, y: 17, side: 'n' });
-  } else {
-    doors.push({ x: w * 0.34, y: 17, side: 'n' });
-    doors.push({ x: w * 0.66, y: h - 17, side: 's' });
   }
 
   const props: Prop[] = [];
-  const ctx: LayoutCtx = { rng, w, h, props, id: 1, biome, outdoor, zones: [], gaps: [] };
+  const ctx: LayoutCtx = { rng, w, h, props, id: 1, biome, index, outdoor, zones: [], gaps: [] };
   const zones = buildStructure(ctx, structure);
   ctx.zones = zones;
+  // Door surrounds go down before the furniture, so nothing lands on them.
+  for (const g of ctx.gaps) {
+    if (g.width >= 200) doorSurround(ctx, g);
+  }
   const packs = PACKS[biome.id] ?? PACKS.continental;
   // The furniture answers to the room's name, not to a coin flip — every
-  // third room of a house gets the matching pack, like an authored plan.
-  const pack = isBoss ? bossPack : packs[index % packs.length];
+  // third room of a house gets the matching pack, like an authored plan. A
+  // shallow main band (a corridor run) gets the low dressing instead, so no
+  // pack's deep furniture ever spills through a wall.
+  const chosen = isBoss ? bossPack : packs[index % packs.length];
+  const pack: Pack = zones[0].y1 - zones[0].y0 < 300
+    ? (c, z) => {
+        shallowDress(c, z[0]);
+        dressSideRoom(c, z[1], 1);
+        dressSideRoom(c, z[2], 2);
+      }
+    : chosen;
   pack(ctx, zones);
 
-  // Keep the player's start clear.
+  // Keep the player's start clear — shoved straight out along the long axis,
+  // never diagonally into a corner.
   const cx = w / 2;
   const cy = h / 2;
   for (const p of props) {
-    if (p.solid && inSpawnZone(p, cx, cy, 120)) {
-      p.x += (p.x < cx ? -1 : 1) * 100;
-      p.y += (p.y < cy ? -1 : 1) * 80;
+    if (p.solid && inSpawnZone(p, cx, cy, 90)) {
+      if (p.w >= p.h) p.x += (p.x < cx ? -1 : 1) * 130;
+      else p.y += (p.y < cy ? -1 : 1) * 110;
     }
   }
 

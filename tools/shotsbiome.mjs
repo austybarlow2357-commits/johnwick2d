@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 const tag = process.argv[2] ?? 'biome';
 const rooms = [
-  [3, 'r3'], [10, 'r10'], [7, 'r7'],
+  [0, 'r0'], [1, 'r1'], [2, 'r2'], [3, 'r3'], [4, 'r4'], [5, 'r5'],
 ];
 const b = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
