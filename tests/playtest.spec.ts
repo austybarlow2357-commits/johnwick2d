@@ -666,3 +666,50 @@ test('THE JOB rebuilds the real rooms in three.js and plays through them', async
   const errs = await page.evaluate(() => (window as unknown as { __errors: string[] }).__errors);
   expect(errs, 'no runtime errors').toEqual([]);
 });
+
+test('touch controls: stick moves, right half aims and fires, DASH button dashes', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 420, height: 860 }, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.goto('/');
+  await page.waitForFunction(() => window.__game?.state === 'title', null, { timeout: 15000 });
+  const btn = await page.evaluate(() => {
+    const r = (window.__game as any).titleButtons()[0];
+    return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  });
+  await page.touchscreen.tap(btn.x, btn.y);
+  await page.waitForFunction(() => window.__game?.state === 'playing', null, { timeout: 15000 });
+  const cdp = await ctx.newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+
+  // Left half: the virtual stick drags him right.
+  const x0 = await page.evaluate(() => (window.__game as any).player.x);
+  await touch('touchStart', 110, 500);
+  await touch('touchMove', 166, 500);
+  await page.waitForTimeout(500);
+  const x1 = await page.evaluate(() => (window.__game as any).player.x);
+  await touch('touchEnd', 0, 0);
+  expect(x1).toBeGreaterThan(x0 + 20);
+
+  // Right half: holding aims and fires.
+  await touch('touchStart', 320, 300);
+  await page.waitForTimeout(300);
+  const firing = await page.evaluate(() => {
+    const i = (window.__game as any).input;
+    return i.touchFiring && i.aimActive;
+  });
+  await touch('touchEnd', 0, 0);
+  expect(firing).toBe(true);
+
+  // The on-screen DASH button dashes.
+  const dash = await page.evaluate(() => {
+    const d = (window.__game as any).input.touchButtons().find((b: { id: string }) => b.id === 'dash');
+    return { x: d.x, y: d.y };
+  });
+  await touch('touchStart', dash.x, dash.y);
+  await page.waitForTimeout(120);
+  const dashed = await page.evaluate(() => (window.__game as any).player.dashT > 0);
+  await touch('touchEnd', 0, 0);
+  expect(dashed).toBe(true);
+  await ctx.close();
+});

@@ -718,10 +718,11 @@ export class Game {
       return;
     }
 
-    // Aim: mouse in world space (or touch aim).
+    // Aim: mouse in world space, or the right-half touch aim.
     const world = this.camera.screenToWorld(this.input.px, this.input.py);
-    if (this.input.usingTouch && this.input.touchAimX !== 0) {
-      p.aim = Math.atan2(this.input.touchAimY, this.input.touchAimX);
+    if (this.input.usingTouch && this.input.aimActive) {
+      const tw = this.camera.screenToWorld(this.input.aimPX, this.input.aimPY);
+      p.aim = angleTo(p.x, p.y, tw.x, tw.y);
       this.input.aimX = Math.cos(p.aim);
       this.input.aimY = Math.sin(p.aim);
     } else {
@@ -3414,6 +3415,60 @@ export class Game {
       this.text(ctx, 'RELOADING', wx, wy + 42, { size: 11, color: '#8fd694', align: 'center', spacing: '3px' });
     } else if (ws.mag === 0 && ws.reserve === 0) {
       this.text(ctx, 'EMPTY — WHIP HIM', wx, wy + 34, { size: 12, color: '#ff8f6a', align: 'center', spacing: '2px' });
+    }
+
+    // --- touch controls: stick, action buttons, aim crosshair ---
+    if (this.input.usingTouch && this.state === 'playing') {
+    // The move stick: a ring where the thumb landed, plus its knob.
+    if (this.input.stickActive) {
+      const o = this.input.stickOrigin;
+      ctx.save();
+      ctx.globalAlpha = 0.26;
+      ctx.strokeStyle = '#f4f2ea';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 44, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = 0.38;
+      ctx.fillStyle = '#f4f2ea';
+      ctx.beginPath();
+      ctx.arc(o.x + this.input.stickX * 56, o.y + this.input.stickY * 56, 18, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    // Action buttons along the bottom right.
+    for (const b of this.input.touchButtons()) {
+      const held = this.input.isTouchBtn(b.id);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, TAU);
+      ctx.fillStyle = held ? 'rgba(232,181,74,0.3)' : 'rgba(244,242,234,0.07)';
+      ctx.fill();
+      ctx.strokeStyle = held ? '#e8b54a' : 'rgba(244,242,234,0.4)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+      this.text(ctx, b.label, b.x, b.y + 4, {
+        size: 10, color: held ? '#f2d98a' : '#b9bcc6', align: 'center', spacing: '1px',
+      });
+    }
+    // Aim crosshair follows the right-thumb touch.
+    if (this.input.aimActive) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = '#e8b54a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(this.input.aimPX, this.input.aimPY, 10, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(this.input.aimPX - 4, this.input.aimPY);
+      ctx.lineTo(this.input.aimPX + 4, this.input.aimPY);
+      ctx.moveTo(this.input.aimPX, this.input.aimPY - 4);
+      ctx.lineTo(this.input.aimPX, this.input.aimPY + 4);
+      ctx.stroke();
+      ctx.restore();
+    }
     }
 
     // weapon slots
