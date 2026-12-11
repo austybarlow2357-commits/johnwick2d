@@ -4033,7 +4033,7 @@ export class Game {
     this.text(ctx, `BEST ${this.best}${this.careerBestKata > 0 ? `   ·   KATA ×${this.careerBestKata}` : ''}${this.vw >= 560 ? trophy : ''}   ·   SEED ${this.seedText}`, cx, L.bestY, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
     if (trophy && this.vw < 560) {
       // Narrow windows: the trophy count gets its own line below.
-      this.text(ctx, trophy.trim(), cx, L.bestY + 16, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
+      this.text(ctx, trophy.replace(/^\s*·\s*/, ''), cx, L.bestY + 16, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
     }
   }
 
