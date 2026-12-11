@@ -448,6 +448,22 @@ export function makeFloorCanvas(
   ctx.lineWidth = 2;
   ctx.strokeRect(band + 1.5, band + 1.5, w - (band + 1.5) * 2, h - (band + 1.5) * 2);
 
+  // Window bays in the perimeter wall — slots of daylight with mullions, so
+  // the boundary reads as a house wall and not a border.
+  const winW = 92;
+  const clearOfDoor = (x: number, y: number) =>
+    doors.every((d) => Math.abs(d.x - x) > 150 || Math.abs(d.y - y) > 150);
+  for (let x = 180; x < w - 180; x += 260) {
+    if (!clearOfDoor(x, band / 2) || !clearOfDoor(x, h - band / 2)) continue;
+    drawWindowBay(ctx, x, band / 2, winW, band - 14, false, biome);
+    if (clearOfDoor(x, h - band / 2)) drawWindowBay(ctx, x, h - band / 2, winW, band - 14, false, biome);
+  }
+  for (let y = 180; y < h - 180; y += 260) {
+    if (!clearOfDoor(band / 2, y) || !clearOfDoor(w - band / 2, y)) continue;
+    drawWindowBay(ctx, band / 2, y, winW, band - 14, true, biome);
+    if (clearOfDoor(w - band / 2, y)) drawWindowBay(ctx, w - band / 2, y, winW, band - 14, true, biome);
+  }
+
   // Door thresholds — real doors now, themed to the house.
   for (const d of doors) {
     drawFloorDoor(ctx, d.x, d.y, biome, h);
@@ -539,6 +555,30 @@ export function makeFloorCanvas(
       rr(ctx, g.x + half - 6, g.y - 19, 20, 38, 3);
       ctx.fill();
     }
+    // open leaves, swung into the room — a doorway with doors in it
+    const leafLen = Math.min(64, half - 14);
+    for (const s of [-1, 1]) {
+      ctx.save();
+      if (g.vertical) {
+        ctx.translate(g.x, g.y + s * half);
+        ctx.rotate(s > 0 ? -Math.PI / 2 + 0.5 : Math.PI / 2 - 0.5);
+      } else {
+        ctx.translate(g.x + s * half, g.y);
+        ctx.rotate(s > 0 ? Math.PI - 0.5 : 0.5);
+      }
+      ctx.fillStyle = shade(biome.wood, -14);
+      rr(ctx, 0, -5, leafLen, 10, 2);
+      ctx.fill();
+      ctx.strokeStyle = shade(biome.wood, -46);
+      ctx.lineWidth = 1.2;
+      rr(ctx, 3, -3, leafLen - 6, 6, 1.5);
+      ctx.stroke();
+      ctx.fillStyle = '#d9b45c';
+      ctx.beginPath();
+      ctx.arc(leafLen - 6, 0, 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // Corner darkening.
@@ -549,6 +589,57 @@ export function makeFloorCanvas(
   ctx.fillRect(0, 0, w, h);
 
   return c;
+}
+
+/** A window bay: a bright slot in the wall band with a frame and mullions. */
+function drawWindowBay(
+  ctx: CanvasRenderingContext2D, x: number, y: number,
+  w: number, h: number, vertical: boolean, biome: Biome,
+) {
+  const ww = vertical ? h : w;
+  const hh = vertical ? w : h;
+  const x0 = x - ww / 2;
+  const y0 = y - hh / 2;
+  // frame
+  ctx.fillStyle = shade(biome.wall, -34);
+  rr(ctx, x0 - 3, y0 - 3, ww + 6, hh + 6, 3);
+  ctx.fill();
+  // glass: daylight, tinted to the house
+  ctx.fillStyle = biome.id === 'osaka' ? '#3d3350' : biome.id === 'berlin' ? '#b8c0cc' : '#dfe8ec';
+  rr(ctx, x0, y0, ww, hh, 2);
+  ctx.fill();
+  // sheen
+  ctx.save();
+  rr(ctx, x0, y0, ww, hh, 2);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (vertical) {
+    ctx.moveTo(x0 + ww * 0.25, y0 + hh * 0.9);
+    ctx.lineTo(x0 + ww * 0.75, y0 + hh * 0.1);
+  } else {
+    ctx.moveTo(x0 + ww * 0.15, y0 + hh * 0.85);
+    ctx.lineTo(x0 + ww * 0.5, y0 + hh * 0.15);
+  }
+  ctx.stroke();
+  ctx.restore();
+  // mullions
+  ctx.strokeStyle = shade(biome.wall, -20);
+  ctx.lineWidth = 1.6;
+  for (let i = 1; i < 3; i++) {
+    ctx.beginPath();
+    if (vertical) {
+      const py = y0 + (hh * i) / 3;
+      ctx.moveTo(x0 + 2, py);
+      ctx.lineTo(x0 + ww - 2, py);
+    } else {
+      const px = x0 + (ww * i) / 3;
+      ctx.moveTo(px, y0 + 2);
+      ctx.lineTo(px, y0 + hh - 2);
+    }
+    ctx.stroke();
+  }
 }
 
 /**
