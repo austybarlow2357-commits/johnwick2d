@@ -577,6 +577,14 @@ export function makeFloorCanvas(
   ctx.fillRect(0, 0, band, h);
   ctx.fillRect(w - band, 0, band, h);
   ctx.globalAlpha = 1;
+  // Real plaster / concrete on the wall band, so the boundary is a scanned
+  // surface tinted to the house rather than a flat colour strip.
+  const wallTex = { img: tex('plaster'), tint: shade(biome.wall, 10), blend: 'source-over' as GlobalCompositeOperation };
+  for (const [bx, by, bw, bh] of [
+    [0, 0, w, band], [0, h - band, w, band], [0, 0, band, h], [w - band, 0, band, h],
+  ] as const) {
+    texRect(ctx, wallTex.img, bx, by, bw, bh, 150, 0.5, wallTex.tint, wallTex.blend);
+  }
   ctx.strokeStyle = shade(biome.wall, 30);
   ctx.lineWidth = 3;
   ctx.strokeRect(band, band, w - band * 2, h - band * 2);
