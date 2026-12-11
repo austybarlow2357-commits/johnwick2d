@@ -99,7 +99,7 @@ function mix(a: string, b: string, t: number): string {
  * the same dark, clean floor-plan wall the photo shows.
  */
 export function wallPalette(biome: Biome) {
-  const cap = mix('#43464d', biome.wall, 0.16);
+  const cap = mix('#3c3f46', biome.wall, 0.12);
   return {
     cap,                                   // the wall top you see from above
     capLight: mix(cap, '#ffffff', 0.22),   // crown highlight catching the light
@@ -142,8 +142,11 @@ export function propTint(kind: PropKind, biome: Biome): string {
     case 'counter':
     case 'crate':
     case 'piano':
-    case 'plant':
     case 'desk':
+      // The photo's joinery is pale oak and cream, not dark walnut: lift the
+      // biome wood toward the house's light so counters read cream-tan.
+      return mix(biome.wood, '#e7dcc6', 0.62);
+    case 'plant':
       return biome.wood;
     case 'barrel':
     case 'railing':
@@ -402,23 +405,23 @@ export function makeFloorCanvas(
   // house gets light wood — the biome only shifts the hue. Plank seams run one
   // way with staggered butt joints, and a soft baked AO pools in the corners.
   const woodBase = {
-    continental: '#d9bc8e',
-    osaka: '#c6a276',
-    berlin: '#cfc0a2',
-    paris: '#d8caa8',
-  }[biome.id] ?? '#d9bc8e';
+    continental: '#f0e0c6',
+    osaka: '#e4cfa9',
+    berlin: '#eadfc9',
+    paris: '#ede2c9',
+  }[biome.id] ?? '#f0e0c6';
   ctx.fillStyle = woodBase;
   ctx.fillRect(0, 0, w, h);
 
   // real plank grain, multiplied so the boards keep their brightness
   const grain = tex('oak') ?? tex('wood');
-  texRect(ctx, grain, 0, 0, w, h, 260, 0.5, woodBase, 'multiply');
+  texRect(ctx, grain, 0, 0, w, h, 260, 0.12, woodBase, 'multiply');
 
   // plank seams — long boards running horizontally
   const plank = 92;
   ctx.strokeStyle = mix(woodBase, '#000000', 0.34);
   ctx.lineWidth = 2;
-  ctx.globalAlpha = 0.32;
+  ctx.globalAlpha = 0.18;
   for (let py = plank; py < h; py += plank) {
     ctx.beginPath();
     ctx.moveTo(0, py);
@@ -426,7 +429,7 @@ export function makeFloorCanvas(
     ctx.stroke();
   }
   // staggered butt joints so the boards read as real planks, not stripes
-  ctx.globalAlpha = 0.24;
+  ctx.globalAlpha = 0.14;
   let rowIdx = 0;
   for (let py = 0; py < h; py += plank, rowIdx++) {
     const offset = (rowIdx % 2) * 150 + 70;
@@ -445,7 +448,7 @@ export function makeFloorCanvas(
   if (ao && ao.width) {
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
-    ctx.globalAlpha = 0.16;
+    ctx.globalAlpha = 0.1;
     const s = Math.max(w, h) * 1.15;
     ctx.drawImage(ao, (w - s) / 2, (h - s) / 2, s, s);
     ctx.restore();
@@ -459,11 +462,12 @@ export function makeFloorCanvas(
     const by0 = z.y0 - 46;
     const bw = z.x1 - z.x0 + 92;
     const bh = z.y1 - z.y0 + 92;
-    ctx.fillStyle = shade(biome.floorA, 18);
-    ctx.globalAlpha = 0.6;
+    // The photo's bathrooms are near-white glazed tile: bright field, faint
+    // grout, only a whisper of marble veining.
+    ctx.fillStyle = mix(biome.floorA, '#f6f3ec', 0.82);
     ctx.fillRect(bx0, by0, bw, bh);
-    texRect(ctx, tex('marble'), bx0, by0, bw, bh, 130, 0.5, shade(biome.floorA, 24));
-    ctx.globalAlpha = 0.5;
+    texRect(ctx, tex('marble'), bx0, by0, bw, bh, 130, 0.14, mix(biome.floorA, '#f4f1ea', 0.7), 'source-over');
+    ctx.globalAlpha = 0.28;
     ctx.strokeStyle = biome.grout;
     ctx.lineWidth = 1.4;
     for (let gx = bx0; gx <= bx0 + bw; gx += 52) {
@@ -502,8 +506,8 @@ export function makeFloorCanvas(
     let ry0 = z.y0 + inset;
     let rx1 = z.x1 - inset;
     let ry1 = z.y1 - inset;
-    const maxW = 640;
-    const maxH = 470;
+    const maxW = 560;
+    const maxH = 400;
     if (rx1 - rx0 > maxW) {
       const cx = (rx0 + rx1) / 2;
       rx0 = cx - maxW / 2;
@@ -700,10 +704,11 @@ export function makeFloorCanvas(
     }
   }
 
-  // Corner darkening.
+  // Corner darkening — the photo's light is even and high-key, so this is only
+  // a whisper of pooling at the very corners.
   const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
   g.addColorStop(0, 'rgba(0,0,0,0)');
-  g.addColorStop(1, 'rgba(0,0,0,0.3)');
+  g.addColorStop(1, 'rgba(0,0,0,0.12)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 
@@ -778,11 +783,11 @@ function drawRug(
   // on the wood without shouting, and stay low-contrast so the clean floor
   // still reads. Each house tints the same pale ground.
   const base =
-    biome.id === 'osaka' ? '#cdc6d2'
-    : biome.id === 'berlin' ? '#d6d1c5'
-    : biome.id === 'paris' ? '#ccd3dc'
-    : '#e6d8c1';
-  const border = mix(biome.accent, '#efe6d6', 0.45);
+    biome.id === 'osaka' ? '#d3ccd8'
+    : biome.id === 'berlin' ? '#d9d3c5'
+    : biome.id === 'paris' ? '#d2d9e1'
+    : '#e5d6ba';
+  const border = mix(biome.accent, '#efe6d6', 0.72);
   ctx.save();
   // Fringe at the short ends.
   ctx.strokeStyle = shade(base, 34);
@@ -803,10 +808,10 @@ function drawRug(
   ctx.save();
   rr(ctx, z.x0, z.y0, w, h, 10);
   ctx.clip();
-  texRect(ctx, tex('carpet'), z.x0, z.y0, w, h, 170, 0.34, base);
+  texRect(ctx, tex('carpet'), z.x0, z.y0, w, h, 170, 0.11, base);
   // Woven texture: fine diagonal hatching.
-  ctx.strokeStyle = shade(base, 14);
-  ctx.globalAlpha = 0.25;
+  ctx.strokeStyle = shade(base, 10);
+  ctx.globalAlpha = 0.09;
   ctx.lineWidth = 1;
   for (let i = -h; i < w; i += 7) {
     ctx.beginPath();
@@ -818,18 +823,18 @@ function drawRug(
   ctx.globalAlpha = 1;
   // Border bands.
   ctx.strokeStyle = border;
-  ctx.globalAlpha = 0.5;
+  ctx.globalAlpha = 0.3;
   ctx.lineWidth = 3;
   rr(ctx, z.x0 + 10, z.y0 + 10, w - 20, h - 20, 7);
   ctx.stroke();
   ctx.strokeStyle = shade(border, -24);
-  ctx.globalAlpha = 0.4;
+  ctx.globalAlpha = 0.22;
   ctx.lineWidth = 1.6;
   rr(ctx, z.x0 + 17, z.y0 + 17, w - 34, h - 34, 5);
   ctx.stroke();
   // Medallion or a row of diamonds in the middle — and a tall runner keeps
   // its field plain, because a medallion in a corridor reads as a puddle.
-  ctx.globalAlpha = 0.42;
+  ctx.globalAlpha = 0.26;
   ctx.strokeStyle = border;
   ctx.lineWidth = 2.4;
   const cx = (z.x0 + z.x1) / 2;
