@@ -399,6 +399,50 @@ test('the title menu has real buttons: THE RUN for 2D, THE JOB for 3D', async ({
   await expect.poll(async () => (await snap(page)).state).toBe('playing');
 });
 
+test('the volume slider drags, the , and . keys step it, and it persists', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  expect((await snap(page)).state).toBe('title');
+
+  // Drag the slider down to ~20%.
+  const s = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const sl = g.volumeSlider();
+    return { x: sl.x, y: sl.y, w: sl.w };
+  });
+  await page.mouse.move(s.x + s.w * 0.2, s.y + 11);
+  await page.mouse.down();
+  await page.waitForTimeout(120);
+  await page.mouse.up();
+  await page.waitForTimeout(120);
+  const afterDrag = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    return { v: g.volume, av: g.audio.volume, state: g.state };
+  });
+  expect(afterDrag.v).toBeCloseTo(0.2, 1);
+  expect(afterDrag.av).toBeCloseTo(afterDrag.v, 5);
+  // Clicking the slider must not start the run.
+  expect(afterDrag.state).toBe('title');
+
+  // , steps down, . steps up.
+  await page.keyboard.press('Comma');
+  await page.keyboard.press('Comma');
+  await page.waitForTimeout(80);
+  const low = await page.evaluate(() => window.__game.volume);
+  await page.keyboard.press('Period');
+  await page.waitForTimeout(80);
+  const higher = await page.evaluate(() => window.__game.volume);
+  expect(higher).toBeGreaterThan(low);
+
+  // It survives a reload.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#boot')).toHaveCount(0);
+  const afterReload = await page.evaluate(() => window.__game.volume);
+  expect(afterReload).toBeCloseTo(higher, 5);
+});
+
 test('semi-auto guns take one click per shot; automatics run on the hold', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);

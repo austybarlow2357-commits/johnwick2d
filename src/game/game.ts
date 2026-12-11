@@ -90,6 +90,8 @@ export class Game {
   menuIndex = 0;
   /** Which title button the pointer is over, for hover styling. -1 = none. */
   menuHover = -1;
+  /** Master volume 0..1, saved to localStorage. */
+  volume = 0.85;
 
   // --- run ------------------------------------------------------------------
   seed = 1;
@@ -133,6 +135,8 @@ export class Game {
   roomsCleared = 0;
   runTime = 0;
   best = 0;
+  /** True when the run that just ended beat the stored best. */
+  newBest = false;
 
   // --- timing ---------------------------------------------------------------
   hitStop = 0;
@@ -169,6 +173,11 @@ export class Game {
     this.seed = seedParam ? hashString(seedParam) : (Math.floor(Math.random() * 1e9) >>> 0);
     this.seedText = seedParam ?? formatSeed(this.seed);
     this.best = Number(localStorage.getItem('baba-yaga-best') ?? 0) || 0;
+    const savedVol = Number(localStorage.getItem('baba-yaga-vol') ?? NaN);
+    if (Number.isFinite(savedVol)) {
+      this.volume = clamp(savedVol, 0, 1);
+      this.audio.volume = this.volume;
+    }
 
     this.newRun(this.seed, true);
     this.state = 'title';
@@ -240,6 +249,7 @@ export class Game {
     this.bestCombo = 0;
     this.roomsCleared = 0;
     this.runTime = 0;
+    this.newBest = false;
     this.markers = 1;
     this.hasDaisy = false;
     this.kit = { guns: [], mods: [], gear: [] };
@@ -309,7 +319,7 @@ export class Game {
     this.lastT = performance.now();
     const tick = (t: number) => {
       this.rafId = requestAnimationFrame(tick);
-      const dt = Math.min(0.05, (t - this.lastT) / 1000);
+      const dt = Math.max(0, Math.min(0.05, (t - this.lastT) / 1000));
       this.lastT = t;
       this.frame(dt);
     };
@@ -355,6 +365,23 @@ export class Game {
     if (this.input.wasPressed('Digit1')) this.diffIndex = 0;
     if (this.input.wasPressed('Digit2')) this.diffIndex = 1;
     if (this.input.wasPressed('Digit3')) this.diffIndex = 2;
+
+    // --- volume: drag the slider, or , and . step it ---
+    const grab = this.volumeGrab();
+    const dragging = grab !== null && (this.input.btn('fire') || this.input.tapped);
+    if (dragging) {
+      this.setVolume(grab);
+      this.audio.ui();
+    }
+    if (this.input.wasPressed('Comma')) {
+      this.setVolume(this.volume - 0.05);
+      this.audio.ui();
+    }
+    if (this.input.wasPressed('Period')) {
+      this.setVolume(this.volume + 0.05);
+      this.audio.ui();
+    }
+
     const nav =
       this.input.wasPressed('ArrowUp') || this.input.wasPressed('ArrowDown') ||
       this.input.wasPressed('KeyW') || this.input.wasPressed('KeyS') ||
@@ -366,7 +393,8 @@ export class Game {
     const quiet =
       nav ||
       this.input.wasPressed('Digit1') || this.input.wasPressed('Digit2') || this.input.wasPressed('Digit3') ||
-      this.input.wasPressed('KeyM') || this.input.wasPressed('KeyJ');
+      this.input.wasPressed('KeyM') || this.input.wasPressed('KeyJ') ||
+      this.input.wasPressed('Comma') || this.input.wasPressed('Period');
 
     // The buttons: the pointer hovers one, and a click or tap picks it outright.
     const btns = this.titleButtons();
@@ -378,13 +406,14 @@ export class Game {
       }
     }
     let pick = -1;
+    const volHit = this.volumeGrab() !== null;
     if (this.input.wasPressed('KeyJ')) {
       pick = 1;
     } else if (this.menuHover >= 0 && (this.input.wasPressed('Mouse0') || this.input.tapped)) {
       pick = this.menuHover;
     } else if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) {
       pick = this.menuIndex;
-    } else if (!quiet && (this.input.anyPressed() || this.input.btn('fire'))) {
+    } else if (!quiet && !volHit && (this.input.anyPressed() || this.input.btn('fire'))) {
       pick = this.menuIndex;
     }
     if (pick < 0) return;
@@ -2194,6 +2223,7 @@ export class Game {
         this.fx.blood(p.x, p.y, dir, 30, 1.4);
         if (this.score > this.best) {
           this.best = this.score;
+          this.newBest = true;
           localStorage.setItem('baba-yaga-best', String(this.best));
         }
       }
@@ -3203,7 +3233,7 @@ export class Game {
 
     // --- top right: score / combo ---
     this.text(ctx, String(this.score).padStart(6, '0'), this.vw - 26, 46, { size: 26, color: '#f2d98a', align: 'right', spacing: '2px' });
-    this.text(ctx, `BEST ${this.best}`, this.vw - 26, 68, { size: 12, color: '#9aa0ad', align: 'right', spacing: '1px' });
+    this.text(ctx, `BEST ${Math.max(this.best, this.score)}`, this.vw - 26, 68, { size: 12, color: this.score > this.best ? '#f2d98a' : '#9aa0ad', align: 'right', spacing: '1px' });
 
     if (this.combo > 1 && this.comboT > 0) {
       const k = clamp(this.comboT / (2.5 * this.mods.comboWindow), 0, 1);
@@ -3468,6 +3498,33 @@ export class Game {
     return [{ x, y, w, h }, { x, y: y + h + 16, w, h }];
   }
 
+  /** The volume slider sits between the buttons and the control guide. */
+  private volumeSlider() {
+    const w = 300;
+    const x = this.vw / 2 - w / 2;
+    const y = this.vh * 0.575 + 2 * 48 + 16 + 30;
+    return { x, y, w, h: 26 };
+  }
+
+  private setVolume(v: number) {
+    this.volume = clamp(v, 0, 1);
+    this.audio.volume = this.volume;
+    if (!this.audio.muted) this.audio.setMuted(false);
+    localStorage.setItem('baba-yaga-vol', String(this.volume));
+  }
+
+  /** Is the pointer over the volume slider? Returns 0..1 when dragging. */
+  private volumeGrab(): number | null {
+    const s = this.volumeSlider();
+    if (
+      this.input.px >= s.x - 8 && this.input.px <= s.x + s.w + 8 &&
+      this.input.py >= s.y - 8 && this.input.py <= s.y + s.h + 8
+    ) {
+      return clamp((this.input.px - s.x) / s.w, 0, 1);
+    }
+    return null;
+  }
+
   private drawTitle(ctx: CanvasRenderingContext2D) {
     this.veil(ctx, 0.62);
     const t = this.titleT;
@@ -3510,6 +3567,29 @@ export class Game {
     const diff = DIFFS[this.diffIndex];
     this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, this.vh * 0.52, { size: 13, color: '#f2d98a', align: 'center', spacing: '3px' });
 
+    // --- volume slider: drag it, or use , and . ---
+    const s = this.volumeSlider();
+    const volGrab = this.volumeGrab();
+    const volHover = volGrab !== null || (this.input.px >= s.x && this.input.px <= s.x + s.w && this.input.py >= s.y && this.input.py <= s.y + s.h);
+    ctx.save();
+    // track
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    roundRect(ctx, s.x, s.y + 8, s.w, 6, 3);
+    ctx.fill();
+    // fill
+    ctx.fillStyle = volHover ? '#f2d98a' : '#8b8f9c';
+    roundRect(ctx, s.x, s.y + 8, s.w * this.volume, 6, 3);
+    ctx.fill();
+    // knob
+    const kx = s.x + s.w * this.volume;
+    ctx.fillStyle = volHover ? '#f4f2ea' : '#9aa0ad';
+    ctx.beginPath();
+    ctx.arc(kx, s.y + 11, volHover ? 9 : 7, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    this.text(ctx, `VOLUME ${Math.round(this.volume * 100)}%  ( , . )`, cx, s.y - 6, { size: 11, color: volHover ? '#e8e6df' : '#6b6f7d', align: 'center', spacing: '2px' });
+    if (this.muted) this.text(ctx, 'MUTED', s.x + s.w + 16, s.y + 15, { size: 11, color: '#ff8f6a', spacing: '2px' });
+
     const pulse = 0.55 + Math.sin(t * 3) * 0.35;
     this.text(ctx, 'CLICK A BUTTON  ·  ENTER STARTS THE SELECTED ONE', cx, this.vh * 0.755, { size: 13, color: '#f4f2ea', align: 'center', spacing: '3px', alpha: pulse });
 
@@ -3526,8 +3606,9 @@ export class Game {
       ['FOCUS (BULLET TIME)', 'HOLD E'],
       ['THE JOB (3D)', 'J'],
       ['PAUSE', 'ESC'],
+      ['VOLUME', ',  .'],
     ];
-    const y0 = this.vh * 0.81;
+    const y0 = this.vh * 0.82;
     lines.forEach(([k, v], i) => {
       const col = i % 3 === 0 ? cx - 380 : i % 3 === 1 ? cx - 60 : cx + 250;
       const row = Math.floor(i / 3) * 20;
@@ -3582,6 +3663,14 @@ export class Game {
       this.text(ctx, label, cx - 170, y, { size: 13, color: '#9aa0ad', spacing: '2px' });
       this.text(ctx, val, cx + 170, y, { size: 15, color: '#e8e6df', align: 'right', spacing: '1px' });
     });
+
+    // A new record deserves a moment of gold.
+    if (this.newBest) {
+      const pulse = 0.7 + Math.sin(this.gameOverT * 4) * 0.3;
+      this.text(ctx, '★ NEW BEST ★', cx, this.vh / 2 + 152, {
+        size: 22, color: '#f2d98a', align: 'center', spacing: '6px', alpha: pulse,
+      });
+    }
 
     if (this.gameOverT > 0.8) {
       const pulse = 0.5 + Math.sin(this.gameOverT * 3) * 0.35;
