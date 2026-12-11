@@ -786,3 +786,32 @@ test('back-to-back kills announce themselves: the multi-kill streak calls out', 
   expect(calls.afterGap, 'the streak restarts after the window lapses').toBe(1);
   await page.screenshot({ path: 'shots/pw-streak.png' });
 });
+
+test('the longest gun kata is remembered across runs', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+
+  // Chain nine, die with no marker left, and the arena remembers.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.bestCombo = 9;
+    g.markers = 0;
+    g.player.iFrames = 0;
+    g.hurtPlayer(999, 0);
+  });
+  await expect.poll(async () => page.evaluate(() => (window.__game as any).state)).toBe('gameover');
+  const saved = await page.evaluate(() => ({
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    kata: (window.__game as any).careerBestKata,
+    stored: localStorage.getItem('baba-yaga-kata'),
+  }));
+  expect(saved.kata).toBe(9);
+  expect(saved.stored).toBe('9');
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#boot')).toHaveCount(0);
+  const after = await page.evaluate(() => (window.__game as any).careerBestKata);
+  expect(after, 'the top kata survives a reload').toBe(9);
+  await page.screenshot({ path: 'shots/pw-kata.png' });
+});

@@ -144,6 +144,8 @@ export class Game {
   careerRuns = 0;
   careerKills = 0;
   careerDeepest = 0;
+  /** The longest gun kata ever chained, across every run. */
+  careerBestKata = 0;
 
   // --- timing ---------------------------------------------------------------
   hitStop = 0;
@@ -190,6 +192,7 @@ export class Game {
     this.careerRuns = Number(localStorage.getItem('baba-yaga-runs') ?? 0) || 0;
     this.careerKills = Number(localStorage.getItem('baba-yaga-kills') ?? 0) || 0;
     this.careerDeepest = Number(localStorage.getItem('baba-yaga-deepest') ?? 0) || 0;
+    this.careerBestKata = Number(localStorage.getItem('baba-yaga-kata') ?? 0) || 0;
     const savedDiff = Number(localStorage.getItem('baba-yaga-diff') ?? NaN);
     if (Number.isInteger(savedDiff) && savedDiff >= 0 && savedDiff < DIFFS.length) this.diffIndex = savedDiff;
     const savedVol = Number(localStorage.getItem('baba-yaga-vol') ?? NaN);
@@ -2288,9 +2291,11 @@ export class Game {
         this.careerRuns += 1;
         this.careerKills += this.kills;
         this.careerDeepest = Math.max(this.careerDeepest, this.room.floor);
+        this.careerBestKata = Math.max(this.careerBestKata, this.bestCombo);
         localStorage.setItem('baba-yaga-runs', String(this.careerRuns));
         localStorage.setItem('baba-yaga-kills', String(this.careerKills));
         localStorage.setItem('baba-yaga-deepest', String(this.careerDeepest));
+        localStorage.setItem('baba-yaga-kata', String(this.careerBestKata));
       }
     }
   }
@@ -3841,7 +3846,7 @@ export class Game {
       });
     }
 
-    this.text(ctx, `BEST ${this.best}   ·   SEED ${this.seedText}`, cx, L.bestY, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
+    this.text(ctx, `BEST ${this.best}${this.careerBestKata > 0 ? `   ·   KATA ×${this.careerBestKata}` : ''}   ·   SEED ${this.seedText}`, cx, L.bestY, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
   }
 
   private drawPaused(ctx: CanvasRenderingContext2D) {
@@ -3924,17 +3929,18 @@ export class Game {
     // The arena remembers: lifetime totals across every run.
     let promptY = this.vh / 2 + 200;
     if (this.careerRuns > 0) {
+      const kata = this.careerBestKata > 0 ? `  ·  TOP KATA ×${this.careerBestKata}` : '';
       if (this.vw < 560) {
         // Narrow windows: split the career footer so it never touches the edges.
         this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS`, cx, this.vh / 2 + 172, {
           size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
         });
-        this.text(ctx, `DEEPEST FLOOR ${this.careerDeepest}`, cx, this.vh / 2 + 190, {
+        this.text(ctx, `DEEPEST FLOOR ${this.careerDeepest}${kata}`, cx, this.vh / 2 + 190, {
           size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
         });
         promptY = this.vh / 2 + 212;
       } else {
-        this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS  ·  DEEPEST FLOOR ${this.careerDeepest}`, cx, this.vh / 2 + 178, {
+        this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS  ·  DEEPEST FLOOR ${this.careerDeepest}${kata}`, cx, this.vh / 2 + 178, {
           size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
         });
       }
