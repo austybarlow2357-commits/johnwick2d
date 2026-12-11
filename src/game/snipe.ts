@@ -143,6 +143,8 @@ export class SnipeJob {
   // --- score -----------------------------------------------------------------------
   score = 0;
   best = 0;
+  /** True when this job beat the stored best. */
+  newBest = false;
   kills = 0;
   daisyKills = 0;
   combo = 0;
@@ -755,6 +757,7 @@ export class SnipeJob {
   private saveBest() {
     if (this.score > this.best) {
       this.best = this.score;
+      this.newBest = true;
       localStorage.setItem('continental-job-best', String(this.best));
     }
   }
@@ -1303,6 +1306,12 @@ export class SnipeJob {
         this.text(ctx, label, vw / 2 - 160, y, { size: 13, color: '#9aa0ad', spacing: '2px' });
         this.text(ctx, val, vw / 2 + 160, y, { size: 15, color: '#e8e6df', align: 'right', spacing: '1px' });
       });
+      if (this.newBest) {
+        const pulse = 0.7 + Math.sin(this.phaseT * 4) * 0.3;
+        this.text(ctx, '★ NEW BEST ★', vw / 2, vh / 2 + 146, {
+          size: 22, color: '#f2d98a', align: 'center', spacing: '6px', alpha: pulse,
+        });
+      }
       if (this.phaseT > 0.7) {
         const pulse = 0.5 + Math.sin(this.phaseT * 3) * 0.35;
         this.text(ctx, done ? 'ANY KEY — RUN IT AGAIN' : 'ANY KEY — BACK TO THE LOBBY', vw / 2, vh / 2 + 178, {
