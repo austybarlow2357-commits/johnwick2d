@@ -3078,8 +3078,8 @@ export class Game {
       c.width / 2, c.height / 2, Math.max(c.width, c.height) * 0.78,
     );
     g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(0.6, 'rgba(0,0,0,0.22)');
-    g.addColorStop(1, 'rgba(0,0,0,0.62)');
+    g.addColorStop(0.6, 'rgba(0,0,0,0.07)');
+    g.addColorStop(1, 'rgba(0,0,0,0.3)');
     g2.fillStyle = g;
     g2.fillRect(0, 0, c.width, c.height);
     this.vignetteCanvas = c;

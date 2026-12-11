@@ -4,7 +4,7 @@
  * loads them once and every renderer shares the promises.
  */
 const NAMES = [
-  "marble", "wood", "wood2", "plaster", "carpet", "fabric", "concrete",
+  "marble", "wood", "wood2", "plaster", "carpet", "fabric", "concrete", "oak",
   "shadow", "ao",
 ] as const;
 export type TexName = (typeof NAMES)[number];

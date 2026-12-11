@@ -31,6 +31,13 @@ def setup_render(scene):
     scene.render.film_transparent = True
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
+    # AgX rolls off highlights and mutes colour; the photo's furniture is flat
+    # and bright, so Standard keeps the painted white/cream reading.
+    try:
+        scene.view_settings.view_transform = "Standard"
+    except TypeError:
+        pass
+    scene.view_settings.exposure = 0
 
 
 def mat(name, color, rough=0.85):
@@ -44,9 +51,19 @@ def mat(name, color, rough=0.85):
 
 
 def light_and_cam(scene, cam_size):
+    # Bright world so the base colours read as painted, not shadowed: the photo's
+    # furniture is lit white, not lit wood.
+    world = bpy.data.worlds.new("w")
+    scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs[0].default_value = (1, 1, 1, 1)
+        bg.inputs[1].default_value = 0.45
+
     # Soft overhead key so tops read bright and sides fall into shade.
     key = bpy.data.lights.new("key", "AREA")
-    key.energy = 400
+    key.energy = 700
     key.size = 6
     ko = bpy.data.objects.new("key", key)
     ko.location = (2, -2, 8)
@@ -54,7 +71,7 @@ def light_and_cam(scene, cam_size):
     scene.collection.objects.link(ko)
 
     fill = bpy.data.lights.new("fill", "AREA")
-    fill.energy = 120
+    fill.energy = 320
     fill.size = 8
     fo = bpy.data.objects.new("fill", fill)
     fo.location = (-4, 3, 6)
@@ -90,8 +107,8 @@ def shade(o, amt):
 # furniture builders — each returns the objects to keep in the scene
 # ---------------------------------------------------------------------------
 def build_sofa():
-    frame = mat("sofa_frame", (0.30, 0.24, 0.20))
-    cushion = mat("sofa_cushion", (0.42, 0.34, 0.28))
+    frame = mat("sofa_frame", (0.80, 0.76, 0.70))
+    cushion = mat("sofa_cushion", (0.90, 0.87, 0.82))
     box("base", (0, 0, 0.16), (0.9, 0.42, 0.16), frame)
     box("back", (0, -0.34, 0.42), (0.9, 0.10, 0.30), frame)
     box("armL", (-0.82, 0, 0.34), (0.10, 0.42, 0.22), frame)
@@ -102,10 +119,10 @@ def build_sofa():
 
 
 def build_bed():
-    frame = mat("bed_frame", (0.28, 0.22, 0.18))
-    sheet = mat("sheet", (0.86, 0.84, 0.80))
-    blanket = mat("blanket", (0.40, 0.36, 0.44))
-    pillow = mat("pillow", (0.92, 0.90, 0.86))
+    frame = mat("bed_frame", (0.72, 0.66, 0.58))
+    sheet = mat("sheet", (0.90, 0.88, 0.85))
+    blanket = mat("blanket", (0.62, 0.66, 0.60))
+    pillow = mat("pillow", (0.94, 0.93, 0.90))
     box("frame", (0, 0, 0.14), (0.62, 0.95, 0.14), frame)
     box("mattress", (0, 0.05, 0.32), (0.56, 0.86, 0.10), sheet)
     box("blanket", (0, 0.30, 0.40), (0.56, 0.50, 0.06), blanket)
@@ -115,7 +132,7 @@ def build_bed():
 
 
 def build_table():
-    wood = mat("table_wood", (0.36, 0.26, 0.18))
+    wood = mat("table_wood", (0.66, 0.52, 0.38))
     box("top", (0, 0, 0.42), (0.7, 0.45, 0.05), wood)
     for sx in (-1, 1):
         for sy in (-1, 1):
@@ -123,7 +140,7 @@ def build_table():
 
 
 def build_stool():
-    wood = mat("stool_wood", (0.38, 0.28, 0.20))
+    wood = mat("stool_wood", (0.70, 0.56, 0.42))
     bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.3, depth=0.08, location=(0, 0, 0.42))
     o = bpy.context.active_object
     o.data.materials.append(wood)
@@ -133,14 +150,14 @@ def build_stool():
 
 
 def build_wardrobe():
-    wood = mat("wardrobe", (0.32, 0.24, 0.18))
+    wood = mat("wardrobe", (0.86, 0.83, 0.78))
     box("body", (0, 0, 0.6), (0.55, 0.24, 0.6), wood)
-    box("doorL", (-0.27, 0.25, 0.6), (0.26, 0.02, 0.55), mat("wd", (0.36, 0.27, 0.20)))
-    box("doorR", (0.27, 0.25, 0.6), (0.26, 0.02, 0.55), mat("wd", (0.36, 0.27, 0.20)))
+    box("doorL", (-0.27, 0.25, 0.6), (0.26, 0.02, 0.55), mat("wd", (0.90, 0.87, 0.82)))
+    box("doorR", (0.27, 0.25, 0.6), (0.26, 0.02, 0.55), mat("wd", (0.90, 0.87, 0.82)))
 
 
 def build_chair():
-    wood = mat("chair", (0.36, 0.27, 0.19))
+    wood = mat("chair", (0.74, 0.66, 0.56))
     box("seat", (0, 0, 0.3), (0.26, 0.26, 0.04), wood)
     box("back", (0, -0.24, 0.55), (0.26, 0.03, 0.26), wood)
     for sx in (-1, 1):

@@ -72,6 +72,43 @@ export function shade(hex: string, amt: number): string {
   return `rgb(${r | 0},${g | 0},${b | 0})`;
 }
 
+/** Parse a '#rrggbb' or 'rgb(r,g,b)' string into [r,g,b]. */
+function parseColor(c: string): [number, number, number] {
+  if (c[0] === '#') {
+    const n = parseInt(c.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const m = c.match(/(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+  if (!m) return [136, 136, 136];
+  return [+m[1], +m[2], +m[3]];
+}
+
+/** Lerp two colors; t=0 gives a, t=1 gives b. */
+function mix(a: string, b: string, t: number): string {
+  const [ar, ag, ab] = parseColor(a);
+  const [br, bg, bb] = parseColor(b);
+  const r = Math.round(ar + (br - ar) * t);
+  const g = Math.round(ag + (bg - ag) * t);
+  const bl = Math.round(ab + (bb - ab) * t);
+  return `rgb(${r},${g},${bl})`;
+}
+
+/**
+ * The reference photo's wall: a thick charcoal cap with a warm-white crown.
+ * Every house keeps a faint hue of its own palette in the cap, but all read as
+ * the same dark, clean floor-plan wall the photo shows.
+ */
+export function wallPalette(biome: Biome) {
+  const cap = mix('#43464d', biome.wall, 0.16);
+  return {
+    cap,                                   // the wall top you see from above
+    capLight: mix(cap, '#ffffff', 0.22),   // crown highlight catching the light
+    capDark: mix(cap, '#000000', 0.3),     // the shadowed underside edge
+    face: '#f1ede3',                       // warm white wall face / door trim
+    shadow: 'rgba(20,22,28,0.28)',
+  };
+}
+
 /** A box seen from a tilted top-down camera: side face + top face offset upward. */
 function box(
   ctx: CanvasRenderingContext2D,
@@ -114,13 +151,13 @@ export function propTint(kind: PropKind, biome: Biome): string {
     case 'mirror':
       return biome.metal;
     case 'sofa':
-      // Fabric, not a shadow and not candy: the house's wood tinted up reads
-      // as upholstery in every biome.
-      return shade(biome.wood, 46);
+      // The photo's sofas are white/cream upholstery: pale fabric that reads
+      // light against the wood floor in every biome.
+      return mix(biome.accent, '#f3ece1', 0.66);
     case 'bed':
     case 'wardrobe':
-      // Bedroom furniture is the house's woodwork.
-      return biome.wood;
+      // Bedroom furniture is white-painted joinery in the photo: pale, not wood.
+      return mix(biome.wood, '#f1eae0', 0.58);
     case 'tub':
     case 'toilet':
     case 'sink':
@@ -361,99 +398,58 @@ export function makeFloorCanvas(
     return c;
   }
 
-  const tile = biome.id === 'berlin' ? 96 : 128;
-  const cols = Math.ceil(w / tile);
-  const rows = Math.ceil(h / tile);
+  // The reference photo's floor: warm oak planks, bright and continuous. Every
+  // house gets light wood — the biome only shifts the hue. Plank seams run one
+  // way with staggered butt joints, and a soft baked AO pools in the corners.
+  const woodBase = {
+    continental: '#d9bc8e',
+    osaka: '#c6a276',
+    berlin: '#cfc0a2',
+    paris: '#d8caa8',
+  }[biome.id] ?? '#d9bc8e';
+  ctx.fillStyle = woodBase;
+  ctx.fillRect(0, 0, w, h);
 
-  // Real surfaces first: each house's floor is a scanned material tinted to
-  // the biome. Marble for the Continental, dark wood for Osaka, wood and
-  // concrete for Berlin and Paris, fabric for the neon floors.
-  const surface = {
-    // The Continental is a bright marble house: its floor must stay cream, so
-    // the scan is laid as grain over the colour, not multiplied into it.
-    continental: { img: tex('marble'), tint: biome.floorA, scale: 300, alpha: 0.62, blend: 'source-over' as GlobalCompositeOperation },
-    osaka: { img: tex('wood2'), tint: biome.floorB, scale: 200, alpha: 1, blend: 'multiply' as GlobalCompositeOperation },
-    berlin: { img: tex('wood'), tint: biome.floorA, scale: 220, alpha: 0.95, blend: 'multiply' as GlobalCompositeOperation },
-    paris: { img: tex('wood2'), tint: biome.floorB, scale: 220, alpha: 0.95, blend: 'multiply' as GlobalCompositeOperation },
-  }[biome.id] ?? { img: tex('marble'), tint: biome.floorA, scale: 300, alpha: 0.62, blend: 'source-over' as GlobalCompositeOperation };
-  texRect(ctx, surface.img, 0, 0, w, h, surface.scale, surface.alpha, surface.tint, surface.blend);
+  // real plank grain, multiplied so the boards keep their brightness
+  const grain = tex('oak') ?? tex('wood');
+  texRect(ctx, grain, 0, 0, w, h, 260, 0.5, woodBase, 'multiply');
 
-  // Blender-baked ambient occlusion over the whole plate: real crease
-  // darkening so the room reads as an enclosed space, not a flat decal.
-  // Stamped large and soft — it is corner pooling, not a repeating tile.
+  // plank seams — long boards running horizontally
+  const plank = 92;
+  ctx.strokeStyle = mix(woodBase, '#000000', 0.34);
+  ctx.lineWidth = 2;
+  ctx.globalAlpha = 0.32;
+  for (let py = plank; py < h; py += plank) {
+    ctx.beginPath();
+    ctx.moveTo(0, py);
+    ctx.lineTo(w, py);
+    ctx.stroke();
+  }
+  // staggered butt joints so the boards read as real planks, not stripes
+  ctx.globalAlpha = 0.24;
+  let rowIdx = 0;
+  for (let py = 0; py < h; py += plank, rowIdx++) {
+    const offset = (rowIdx % 2) * 150 + 70;
+    for (let jx = offset; jx < w; jx += 300) {
+      ctx.beginPath();
+      ctx.moveTo(jx, py + 2);
+      ctx.lineTo(jx, Math.min(py + plank - 2, h));
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // Blender-baked ambient occlusion, kept light: just enough corner pooling to
+  // seat the room, not enough to grey it out.
   const ao = tex('ao');
   if (ao && ao.width) {
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
-    ctx.globalAlpha = 0.34;
-    const s = Math.max(w, h) * 1.1;
+    ctx.globalAlpha = 0.16;
+    const s = Math.max(w, h) * 1.15;
     ctx.drawImage(ao, (w - s) / 2, (h - s) / 2, s, s);
     ctx.restore();
   }
-
-  // Tile grid with per-tile tint variation.
-  for (let ty = 0; ty < rows; ty++) {
-    for (let tx = 0; tx < cols; tx++) {
-      const v = rng.range(-14, 14);
-      ctx.fillStyle = (tx + ty) % 2 === 0 ? biome.floorA : biome.floorB;
-      ctx.globalAlpha = 0.22;
-      ctx.fillRect(tx * tile, ty * tile, tile, tile);
-      ctx.fillStyle = shade(biome.floorA, v);
-      ctx.globalAlpha = 0.18;
-      ctx.fillRect(tx * tile, ty * tile, tile, tile);
-      ctx.globalAlpha = 1;
-    }
-  }
-
-  // Grout lines.
-  ctx.strokeStyle = biome.grout;
-  ctx.globalAlpha = 0.75;
-  ctx.lineWidth = 2.4;
-  for (let tx = 0; tx <= cols; tx++) {
-    ctx.beginPath();
-    ctx.moveTo(tx * tile, 0);
-    ctx.lineTo(tx * tile, h);
-    ctx.stroke();
-  }
-  for (let ty = 0; ty <= rows; ty++) {
-    ctx.beginPath();
-    ctx.moveTo(0, ty * tile);
-    ctx.lineTo(w, ty * tile);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-
-  // Marble / concrete veining.
-  const veins = biome.id === 'berlin' ? 26 : 60;
-  for (let i = 0; i < veins; i++) {
-    const x = rng.range(0, w);
-    const y = rng.range(0, h);
-    ctx.strokeStyle = rng.chance(0.5) ? shade(biome.floorA, -26) : shade(biome.floorA, 22);
-    ctx.globalAlpha = rng.range(0.06, 0.2);
-    ctx.lineWidth = rng.range(0.6, 2.4);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    let px = x;
-    let py = y;
-    for (let s = 0; s < rng.int(2, 5); s++) {
-      const nx = px + rng.range(-150, 150);
-      const ny = py + rng.range(-110, 110);
-      ctx.quadraticCurveTo(px + rng.range(-60, 60), py + rng.range(-60, 60), nx, ny);
-      px = nx;
-      py = ny;
-    }
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-
-  // Stippled grain.
-  for (let i = 0; i < Math.floor((w * h) / 900); i++) {
-    ctx.fillStyle = rng.chance(0.5) ? '#000' : '#fff';
-    ctx.globalAlpha = rng.range(0.015, 0.05);
-    const s = rng.range(1, 2.6);
-    ctx.fillRect(rng.range(0, w), rng.range(0, h), s, s);
-  }
-  ctx.globalAlpha = 1;
 
   // Bathrooms get their own finer, lighter tile field — the wet room reads
   // wet against the house floors.
@@ -567,37 +563,34 @@ export function makeFloorCanvas(
     ctx.restore();
   }
 
-  // Edge wainscot so the arena bounds read as walls — with a baseboard and a
-  // crown line, so the boundary reads as architecture, not a border.
-  const band = 34;
-  ctx.fillStyle = biome.wall;
-  ctx.globalAlpha = 0.9;
+  // The perimeter wall, drawn the way the reference photo draws it: a thick
+  // charcoal cap with a warm-white crown on the inner edge and a soft shadow
+  // falling into the room. Thick, clean, and high-contrast against the wood.
+  const band = 46;
+  const wp = wallPalette(biome);
+  // shadow the wall throws into the room
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.fillStyle = wp.shadow;
+  ctx.fillRect(band - 10, band - 10, w - (band - 10) * 2, h - (band - 10) * 2);
+  ctx.restore();
+  // the charcoal cap itself
+  ctx.fillStyle = wp.cap;
   ctx.fillRect(0, 0, w, band);
   ctx.fillRect(0, h - band, w, band);
   ctx.fillRect(0, 0, band, h);
   ctx.fillRect(w - band, 0, band, h);
-  ctx.globalAlpha = 1;
-  // Real plaster / concrete on the wall band, so the boundary is a scanned
-  // surface tinted to the house rather than a flat colour strip.
-  const wallTex = { img: tex('plaster'), tint: shade(biome.wall, 10), blend: 'source-over' as GlobalCompositeOperation };
-  for (const [bx, by, bw, bh] of [
-    [0, 0, w, band], [0, h - band, w, band], [0, 0, band, h], [w - band, 0, band, h],
-  ] as const) {
-    texRect(ctx, wallTex.img, bx, by, bw, bh, 150, 0.5, wallTex.tint, wallTex.blend);
-  }
-  ctx.strokeStyle = shade(biome.wall, 30);
-  ctx.lineWidth = 3;
-  ctx.strokeRect(band, band, w - band * 2, h - band * 2);
-  ctx.strokeStyle = shade(biome.wall, -40);
-  ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, w - 6, h - 6);
-  // Baseboard and crown.
-  ctx.strokeStyle = shade(biome.wall, -30);
-  ctx.lineWidth = 7;
-  ctx.strokeRect(band + 5.5, band + 5.5, w - (band + 5.5) * 2, h - (band + 5.5) * 2);
-  ctx.strokeStyle = shade(biome.wall, 24);
+  // outer edge a touch darker so the silhouette reads
+  ctx.strokeStyle = wp.capDark;
+  ctx.lineWidth = 5;
+  ctx.strokeRect(2.5, 2.5, w - 5, h - 5);
+  // warm-white crown where the cap meets the room
+  ctx.strokeStyle = wp.face;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(band - 2, band - 2, w - (band - 2) * 2, h - (band - 2) * 2);
+  ctx.strokeStyle = wp.capLight;
   ctx.lineWidth = 2;
-  ctx.strokeRect(band + 1.5, band + 1.5, w - (band + 1.5) * 2, h - (band + 1.5) * 2);
+  ctx.strokeRect(band - 6, band - 6, w - (band - 6) * 2, h - (band - 6) * 2);
 
   // Window bays in the perimeter wall — slots of daylight with mullions, so
   // the boundary reads as a house wall and not a border.
@@ -621,107 +614,38 @@ export function makeFloorCanvas(
   }
   ctx.globalAlpha = 1;
 
-  // Interior walls, baked: skirt, shadow, and the wall body. The live pass
-  // skips these, so a wall can never double-draw.
+  // Interior walls, baked the way the reference photo draws them: a soft
+  // shadow into the room, then a thick charcoal cap with a warm-white crown.
+  // Clean — no framed art, no sconces, no panel seams. The live pass skips
+  // these, so a wall can never double-draw.
+  const wp2 = wallPalette(biome);
   for (const p of bakedProps) {
     if (p.kind !== 'wall' || !p.baked) continue;
-    const horiz = p.w >= p.h;
-    // shadow the wall throws away from the light centre of the room
-    const shx = p.x > w / 2 ? -10 : 10;
-    const shy = p.y > h / 2 ? -8 : 8;
+    // The photo's wall is THIN: a charcoal cap you see from above, a warm-white
+    // crown where the light catches the top edge, and a short white face where
+    // it meets the floor. Not a tall extruded slab.
+    const face = 12;
+    // soft shadow down-right into the room
     ctx.save();
-    ctx.globalAlpha = 0.22;
-    ctx.fillStyle = '#000';
-    rr(ctx, p.x - p.w / 2 + shx, p.y - p.h / 2 + shy - p.height * 0.35, p.w, p.h + p.height * 0.4, 4);
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = wp2.shadow;
+    rr(ctx, p.x - p.w / 2 + 8, p.y - p.h / 2 + 9, p.w, p.h + face, 4);
     ctx.fill();
     ctx.restore();
-    // the skirt where wall meets floor
-    ctx.strokeStyle = shade(p.tint, -34);
-    ctx.lineWidth = 6;
-    ctx.globalAlpha = 0.75;
-    rr(ctx, p.x - p.w / 2 - 3, p.y - p.h / 2 - 3, p.w + 6, p.h + 6, 5);
-    ctx.stroke();
+    // warm-white inner face — a thin sliver below the cap
+    ctx.fillStyle = wp2.face;
+    rr(ctx, p.x - p.w / 2, p.y - p.h / 2, p.w, p.h + face, 3);
+    ctx.fill();
+    // charcoal cap — the wall top, what you actually see from above
+    ctx.fillStyle = wp2.cap;
+    rr(ctx, p.x - p.w / 2, p.y - p.h / 2, p.w, p.h, 3);
+    ctx.fill();
+    // warm-white crown along the cap's top edge
+    ctx.fillStyle = wp2.face;
+    ctx.globalAlpha = 0.9;
+    if (p.w >= p.h) ctx.fillRect(p.x - p.w / 2 + 2, p.y - p.h / 2 + 1.5, p.w - 4, 3.5);
+    else ctx.fillRect(p.x - p.w / 2 + 1.5, p.y - p.h / 2 + 2, 3.5, p.h - 4);
     ctx.globalAlpha = 1;
-    // body: the wall's own colour, darkened at the edges — the crown line
-    // catches the light, not the whole slab. Plaster texture over the top.
-    box(ctx, p.x, p.y, p.w, p.h, p.height, shade(p.tint, 16), shade(p.tint, -42), 3);
-    const wallTop = p.y - p.h / 2 - p.height;
-    texRect(ctx, tex('plaster'), p.x - p.w / 2, wallTop, p.w, p.height + p.h, 110, 0.3, shade(p.tint, 8));
-    // crown light and panel seams
-    const ty = p.y - p.h / 2 - p.height;
-    ctx.fillStyle = shade(p.tint, 58);
-    ctx.globalAlpha = 0.55;
-    if (horiz) ctx.fillRect(p.x - p.w / 2 + 3, ty + 2.5, p.w - 6, 5);
-    else ctx.fillRect(p.x - p.w / 2 + 2.5, ty + 3, 5, p.h - 6);
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = shade(p.tint, -52);
-    ctx.globalAlpha = 0.4;
-    ctx.lineWidth = 2;
-    const seam = 96;
-    if (horiz) {
-      for (let px = p.x - p.w / 2 + seam; px < p.x + p.w / 2 - 20; px += seam) {
-        ctx.beginPath();
-        ctx.moveTo(px, ty + 6);
-        ctx.lineTo(px, ty + p.h - 4);
-        ctx.stroke();
-      }
-    } else {
-      for (let py = ty + seam; py < ty + p.h - 20; py += seam) {
-        ctx.beginPath();
-        ctx.moveTo(p.x - p.w / 2 + 5, py);
-        ctx.lineTo(p.x + p.w / 2 - 5, py);
-        ctx.stroke();
-      }
-    }
-    ctx.globalAlpha = 1;
-    // Framed art and sconces on the face the camera sees — a wall of a house
-    // hangs pictures; a slab does not.
-    const ART = ['#5a3a3a', '#3a4a5a', '#4a5a3a', '#6a5a2a'];
-    const faceY = p.y - p.h / 2 - p.height * 0.52;
-    if (horiz) {
-      const n = Math.max(1, Math.floor((p.w - 120) / 210));
-      for (let i = 0; i < n; i++) {
-        const ax = p.x - (n - 1) * 105 + i * 210;
-        ctx.fillStyle = shade(p.tint, -56);
-        rr(ctx, ax - 24, faceY - 16, 48, 32, 2);
-        ctx.fill();
-        ctx.fillStyle = ART[(p.id + i) % ART.length];
-        ctx.fillRect(ax - 19, faceY - 11, 38, 22);
-        ctx.fillStyle = 'rgba(255,255,255,0.14)';
-        ctx.fillRect(ax - 19, faceY - 11, 38, 7);
-      }
-    }
-    // Sconces: a bracket and a warm dot of light, one near each end.
-    const sconces: [number, number][] = horiz
-      ? [[p.x - p.w / 2 + 42, faceY], [p.x + p.w / 2 - 42, faceY]]
-      : [[p.x, faceY + 30], [p.x, p.y + p.h / 2 - 34]];
-    for (const [sx2, sy2] of sconces) {
-      ctx.fillStyle = shade(p.tint, -60);
-      ctx.fillRect(sx2 - 4, sy2 - 6, 8, 10);
-      const sg = ctx.createRadialGradient(sx2, sy2, 1, sx2, sy2, 30);
-      sg.addColorStop(0, biome.lightColor);
-      sg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.save();
-      ctx.globalAlpha = 0.4;
-      ctx.fillStyle = sg;
-      ctx.beginPath();
-      ctx.arc(sx2, sy2, 30, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      ctx.fillStyle = '#ffe9b8';
-      ctx.beginPath();
-      ctx.arc(sx2, sy2, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // end posts
-    ctx.fillStyle = shade(p.tint, -58);
-    if (horiz) {
-      ctx.fillRect(p.x - p.w / 2 - 3, p.y - p.h / 2 - p.height + 2, 8, p.h + p.height - 2);
-      ctx.fillRect(p.x + p.w / 2 - 5, p.y - p.h / 2 - p.height + 2, 8, p.h + p.height - 2);
-    } else {
-      ctx.fillRect(p.x - p.w / 2, p.y - p.h / 2 - p.height + 2, p.w, 8);
-      ctx.fillRect(p.x - p.w / 2, p.y + p.h / 2 - 10, p.w, 10);
-    }
   }
 
   // Doorway jambs and thresholds where the interior walls leave a gap — a
@@ -735,8 +659,8 @@ export function makeFloorCanvas(
     if (g.vertical) ctx.fillRect(g.x - 5, g.y - half + 6, 10, g.width - 12);
     else ctx.fillRect(g.x - half + 6, g.y - 5, g.width - 12, 10);
     ctx.restore();
-    // jambs at both ends
-    ctx.fillStyle = shade(biome.wall, -44);
+    // jambs at both ends — warm-white door trim, like the photo
+    ctx.fillStyle = wp2.face;
     if (g.vertical) {
       rr(ctx, g.x - 19, g.y - half - 14, 38, 20, 3);
       ctx.fill();
@@ -850,14 +774,15 @@ function drawRug(
   const w = z.x1 - z.x0;
   const h = z.y1 - z.y0;
   if (w < 60 || h < 60) return;
-  // Each house weaves its own carpet: burgundy in the Continental, dark
-  // indigo in Osaka, mill grey in Berlin, slate blue in Paris.
+  // The photo's rugs are LIGHT and airy — cream and warm grey fields that sit
+  // on the wood without shouting, and stay low-contrast so the clean floor
+  // still reads. Each house tints the same pale ground.
   const base =
-    biome.id === 'osaka' ? '#2c2338'
-    : biome.id === 'berlin' ? '#5c574e'
-    : biome.id === 'paris' ? '#46536b'
-    : '#7d4636';
-  const border = biome.accent;
+    biome.id === 'osaka' ? '#cdc6d2'
+    : biome.id === 'berlin' ? '#d6d1c5'
+    : biome.id === 'paris' ? '#ccd3dc'
+    : '#e6d8c1';
+  const border = mix(biome.accent, '#efe6d6', 0.45);
   ctx.save();
   // Fringe at the short ends.
   ctx.strokeStyle = shade(base, 34);
@@ -878,7 +803,7 @@ function drawRug(
   ctx.save();
   rr(ctx, z.x0, z.y0, w, h, 10);
   ctx.clip();
-  texRect(ctx, tex('carpet'), z.x0, z.y0, w, h, 170, 0.5, base);
+  texRect(ctx, tex('carpet'), z.x0, z.y0, w, h, 170, 0.34, base);
   // Woven texture: fine diagonal hatching.
   ctx.strokeStyle = shade(base, 14);
   ctx.globalAlpha = 0.25;
