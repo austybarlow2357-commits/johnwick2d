@@ -45,9 +45,9 @@ function pushKit(list: string[], id: string) {
 }
 
 const DIFFS = [
-  { id: 'professional', name: 'PROFESSIONAL', hp: 0.82, dmg: 0.72, budget: 0.85 },
-  { id: 'baba-yaga', name: 'BABA YAGA', hp: 1, dmg: 1, budget: 1 },
-  { id: 'excommunicado', name: 'EXCOMMUNICADO', hp: 1.28, dmg: 1.3, budget: 1.25 },
+  { id: 'professional', name: 'PROFESSIONAL', hp: 0.82, dmg: 0.72, budget: 0.85, score: 0.8 },
+  { id: 'baba-yaga', name: 'BABA YAGA', hp: 1, dmg: 1, budget: 1, score: 1 },
+  { id: 'excommunicado', name: 'EXCOMMUNICADO', hp: 1.28, dmg: 1.3, budget: 1.25, score: 1.3 },
 ];
 
 /** Each boss wears his own suit. */
@@ -1810,7 +1810,7 @@ export class Game {
     this.combo++;
     this.comboT = 2.5 * this.mods.comboWindow;
     this.bestCombo = Math.max(this.bestCombo, this.combo);
-    const gained = Math.round(e.scoreVal * this.mult);
+    const gained = Math.round(e.scoreVal * this.mult * DIFFS[this.diffIndex].score);
     this.score += gained;
     this.fx.text(e.x, e.y - 26, `+${gained}`, this.combo >= 4 ? '#ffd36a' : '#f0e6d2', this.combo >= 4 ? 22 : 16);
     if (this.combo >= 3) {

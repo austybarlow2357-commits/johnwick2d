@@ -713,3 +713,33 @@ test('touch controls: stick moves, right half aims and fires, DASH button dashes
   expect(dashed).toBe(true);
   await ctx.close();
 });
+
+test('a harder difficulty pays more: the score multiplier follows the risk', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+
+  const val = (diff: number) =>
+    page.evaluate((d) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const g: any = window.__game;
+      g.diffIndex = d;
+      g.combo = 0;
+      g.score = 0;
+      g.enemies.length = 0;
+      const p = g.player;
+      g.spawnEnemyFor('gunner', p.x + 150, p.y, Math.PI);
+      const e = g.enemies[g.enemies.length - 1];
+      g.damageEnemy(e, 99999, 0);
+      return g.score;
+    }, diff);
+
+  const pro = await val(0);
+  const baba = await val(1);
+  const excom = await val(2);
+  expect(baba).toBeGreaterThan(pro);
+  expect(excom).toBeGreaterThan(baba);
+  // Same kill, three payouts: 0.8 / 1.0 / 1.3 of the base, combo reset each
+  // time. Rounded scores make the ratio fuzzy, so check it lands near 1.3.
+  expect(excom / baba, 'EXCOMMUNICADO pays about 1.3x').toBeGreaterThan(1.2);
+  expect(excom / baba).toBeLessThan(1.4);
+});
