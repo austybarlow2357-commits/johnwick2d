@@ -1,0 +1,32 @@
+import { chromium } from 'playwright';
+// Narrow-window check for the game-over and pause screens.
+const W = Number(process.argv[2] ?? 420);
+const H = Number(process.argv[3] ?? 860);
+const b = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
+const p = await b.newPage({ viewport: { width: W, height: H } });
+await p.goto('http://127.0.0.1:4173/?auto=1', { waitUntil: 'domcontentloaded' });
+await p.waitForFunction(() => window.__game && window.__game.state === 'playing', null, { timeout: 15000 });
+await p.waitForTimeout(400);
+await p.screenshot({ path: `shots/states-playing-${W}x${H}.png` });
+await p.evaluate(() => {
+  const g = window.__game;
+  g.score = 4242;
+  g.kills = 17;
+  g.roomsCleared = 3;
+  g.bestCombo = 9;
+  g.runTime = 245;
+  g.newBest = true;
+  g.best = 4242;
+  g.careerRuns = 14;
+  g.careerKills = 387;
+  g.careerDeepest = 7;
+  g.state = 'gameover';
+  g.gameOverT = 2;
+});
+await p.waitForTimeout(500);
+await p.screenshot({ path: `shots/states-gameover-${W}x${H}.png` });
+await p.evaluate(() => { window.__game.state = 'paused'; });
+await p.waitForTimeout(300);
+await p.screenshot({ path: `shots/states-paused-${W}x${H}.png` });
+console.log(`states shots -> ${W}x${H}`);
+await b.close();

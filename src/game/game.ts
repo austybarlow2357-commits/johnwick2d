@@ -3297,8 +3297,12 @@ export class Game {
     // --- bottom left: suit, markers, dash, focus ---
     const bx = 26;
     const by = this.vh - 96;
+    // Narrow windows: a compact left block so the centre weapon HUD never touches it.
+    const narrow = this.vw < 700;
+    const hpw = narrow ? 130 : 220;
+    const dashW = narrow ? 70 : 100;
+    const focusDx = narrow ? 80 : 112;
     this.text(ctx, 'SUIT', bx, by - 8, { size: 11, color: '#9aa0ad', spacing: '3px' });
-    const hpw = 220;
     ctx.save();
     ctx.fillStyle = 'rgba(255,255,255,0.1)';
     roundRect(ctx, bx, by, hpw, 12, 4);
@@ -3335,8 +3339,9 @@ export class Game {
 
     // The blade, if he is carrying one.
     if (p.katana) {
+      const ky = narrow ? by + 80 : by + 62;
       ctx.save();
-      ctx.translate(ox + 10, by + 62);
+      ctx.translate(ox + 10, ky);
       ctx.strokeStyle = '#dfe8f6';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -3350,30 +3355,30 @@ export class Game {
       ctx.lineTo(2, 4);
       ctx.stroke();
       ctx.restore();
-      this.text(ctx, 'KATANA', ox + 32, by + 66, { size: 11, color: '#dfe8f6', spacing: '2px' });
+      this.text(ctx, 'KATANA', ox + 32, narrow ? by + 86 : by + 66, { size: 11, color: '#dfe8f6', spacing: '2px' });
     }
 
     // dash + focus meters
     const dashK = clamp(1 - p.dashCd / (1.15 * this.mods.dashCd), 0, 1);
     ctx.save();
     ctx.fillStyle = 'rgba(255,255,255,0.1)';
-    roundRect(ctx, bx, by + 50, 100, 6, 3);
+    roundRect(ctx, bx, by + 50, dashW, 6, 3);
     ctx.fill();
     ctx.fillStyle = dashK >= 1 ? '#cfe4ff' : '#7f93b0';
-    roundRect(ctx, bx, by + 50, 100 * dashK, 6, 3);
+    roundRect(ctx, bx, by + 50, dashW * dashK, 6, 3);
     ctx.fill();
     ctx.fillStyle = 'rgba(255,255,255,0.1)';
-    roundRect(ctx, bx + 112, by + 50, 100, 6, 3);
+    roundRect(ctx, bx + focusDx, by + 50, dashW, 6, 3);
     ctx.fill();
     ctx.fillStyle = '#e8b54a';
-    roundRect(ctx, bx + 112, by + 50, 100 * clamp(p.focus / (3 * this.mods.focusMax), 0, 1), 6, 3);
+    roundRect(ctx, bx + focusDx, by + 50, dashW * clamp(p.focus / (3 * this.mods.focusMax), 0, 1), 6, 3);
     ctx.fill();
     ctx.restore();
     this.text(ctx, 'DASH', bx, by + 72, { size: 10, color: '#9aa0ad', spacing: '2px' });
-    this.text(ctx, 'FOCUS', bx + 112, by + 72, { size: 10, color: '#9aa0ad', spacing: '2px' });
+    this.text(ctx, 'FOCUS', bx + focusDx, by + 72, { size: 10, color: '#9aa0ad', spacing: '2px' });
 
     // --- bottom centre: weapon ---
-    const wx = this.vw / 2;
+    const wx = this.vw / 2 + (narrow ? 60 : 0);
     const wy = this.vh - 52;
     this.text(ctx, ws.def.name, wx, wy - 30, { size: 14, color: '#e8e6df', align: 'center', spacing: '3px' });
     // What has been fitted to it.
@@ -3384,7 +3389,7 @@ export class Game {
       );
     }
     // magazine pips
-    const pipW = Math.min(11, 240 / Math.max(1, cap));
+    const pipW = Math.min(11, (narrow ? 120 : 240) / Math.max(1, cap));
     const totalW = cap * pipW;
     let sx = wx - totalW / 2;
     for (let i = 0; i < cap; i++) {
@@ -3698,11 +3703,20 @@ export class Game {
   private drawPaused(ctx: CanvasRenderingContext2D) {
     this.veil(ctx, 0.66);
     const cx = this.vw / 2;
-    this.text(ctx, 'PAUSED', cx, this.vh / 2 - 40, { size: 54, color: '#f4f2ea', align: 'center', spacing: '8px' });
-    this.text(ctx, 'ESC TO RESUME  ·  R FOR A NEW RUN  ·  M MUTE  ·  , . VOLUME', cx, this.vh / 2 + 6, {
-      size: 13, color: '#9aa0ad', align: 'center', spacing: '2px',
-    });
-    this.text(ctx, `SCORE ${this.score}   ·   FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}   ·   KILLS ${this.kills}`, cx, this.vh / 2 + 34, {
+    const narrow = this.vw < 760;
+    this.text(ctx, 'PAUSED', cx, this.vh / 2 - 40, { size: Math.min(54, this.vw / 8), color: '#f4f2ea', align: 'center', spacing: '8px' });
+    // On narrow windows the hint wraps instead of running off both edges.
+    const hintY = this.vh / 2 + 6;
+    if (narrow) {
+      this.text(ctx, 'ESC TO RESUME  ·  R FOR A NEW RUN', cx, hintY, { size: 13, color: '#9aa0ad', align: 'center', spacing: '2px' });
+      this.text(ctx, 'M MUTE  ·  , . VOLUME', cx, hintY + 20, { size: 13, color: '#9aa0ad', align: 'center', spacing: '2px' });
+    } else {
+      this.text(ctx, 'ESC TO RESUME  ·  R FOR A NEW RUN  ·  M MUTE  ·  , . VOLUME', cx, hintY, {
+        size: 13, color: '#9aa0ad', align: 'center', spacing: '2px',
+      });
+    }
+    const statsY = narrow ? hintY + 48 : hintY + 28;
+    this.text(ctx, `SCORE ${this.score}   ·   FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}   ·   KILLS ${this.kills}`, cx, statsY, {
       size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
     });
     if (this.kit.guns.length || this.kit.mods.length || this.kit.gear.length) {
@@ -3711,7 +3725,7 @@ export class Game {
         ...this.kit.mods.map((id) => attachmentTag(id)),
         ...this.kit.gear.map((id) => gearById(id)?.name ?? id),
       ].join('  ·  ');
-      this.text(ctx, `FOUND: ${kit.slice(0, 150)}`, cx, this.vh / 2 + 62, {
+      this.text(ctx, `FOUND: ${kit.slice(0, 150)}`, cx, statsY + 28, {
         size: 11, color: '#6b6f7d', align: 'center', spacing: '1px',
       });
     }
@@ -3723,7 +3737,9 @@ export class Game {
     const k = clamp(this.gameOverT / 0.8, 0, 1);
     ctx.save();
     ctx.globalAlpha = k;
-    this.text(ctx, 'EXCOMMUNICATED', cx, this.vh / 2 - 90, { size: 46, color: '#f4f2ea', align: 'center', spacing: '8px' });
+    // Scale the banner and the stat columns so narrow windows never clip.
+    const titleSize = Math.min(46, this.vw / 13);
+    this.text(ctx, 'EXCOMMUNICATED', cx, this.vh / 2 - 90, { size: titleSize, color: '#f4f2ea', align: 'center', spacing: `${Math.min(8, this.vw / 60)}px` });
     this.text(ctx, 'he got you', cx, this.vh / 2 - 58, { size: 13, color: '#8d1f24', align: 'center', spacing: '4px' });
 
     const rows: [string, string][] = [
@@ -3734,10 +3750,11 @@ export class Game {
       ['BEST GUN KATA', `×${this.bestCombo}`],
       ['TIME', `${Math.floor(this.runTime / 60)}:${String(Math.floor(this.runTime % 60)).padStart(2, '0')}`],
     ];
+    const dx = Math.min(170, this.vw / 2 - 30);
     rows.forEach(([label, val], i) => {
       const y = this.vh / 2 - 10 + i * 26;
-      this.text(ctx, label, cx - 170, y, { size: 13, color: '#9aa0ad', spacing: '2px' });
-      this.text(ctx, val, cx + 170, y, { size: 15, color: '#e8e6df', align: 'right', spacing: '1px' });
+      this.text(ctx, label, cx - dx, y, { size: 13, color: '#9aa0ad', spacing: '2px' });
+      this.text(ctx, val, cx + dx, y, { size: 15, color: '#e8e6df', align: 'right', spacing: '1px' });
     });
 
     // A new record deserves a moment of gold.
@@ -3749,15 +3766,27 @@ export class Game {
     }
 
     // The arena remembers: lifetime totals across every run.
+    let promptY = this.vh / 2 + 200;
     if (this.careerRuns > 0) {
-      this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS  ·  DEEPEST FLOOR ${this.careerDeepest}`, cx, this.vh / 2 + 178, {
-        size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
-      });
+      if (this.vw < 560) {
+        // Narrow windows: split the career footer so it never touches the edges.
+        this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS`, cx, this.vh / 2 + 172, {
+          size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
+        });
+        this.text(ctx, `DEEPEST FLOOR ${this.careerDeepest}`, cx, this.vh / 2 + 190, {
+          size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
+        });
+        promptY = this.vh / 2 + 212;
+      } else {
+        this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS  ·  DEEPEST FLOOR ${this.careerDeepest}`, cx, this.vh / 2 + 178, {
+          size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
+        });
+      }
     }
 
     if (this.gameOverT > 0.8) {
       const pulse = 0.5 + Math.sin(this.gameOverT * 3) * 0.35;
-      this.text(ctx, 'ANY KEY — RUN IT AGAIN', cx, this.vh / 2 + 200, {
+      this.text(ctx, 'ANY KEY — RUN IT AGAIN', cx, promptY, {
         size: 15, color: '#f2d98a', align: 'center', spacing: '5px', alpha: pulse,
       });
     }
