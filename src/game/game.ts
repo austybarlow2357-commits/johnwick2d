@@ -3198,6 +3198,16 @@ export class Game {
   // HUD + overlays
   // --------------------------------------------------------------------------
 
+  /** Width of a string as text() would draw it (same font + letter spacing). */
+  private textW(ctx: CanvasRenderingContext2D, str: string, size: number, spacing = '0px') {
+    ctx.save();
+    ctx.font = `700 ${size}px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace`;
+    (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = spacing;
+    const w = ctx.measureText(str).width;
+    ctx.restore();
+    return w;
+  }
+
   private text(
     ctx: CanvasRenderingContext2D, str: string, x: number, y: number,
     opts: { size?: number; color?: string; align?: CanvasTextAlign; weight?: string; spacing?: string; alpha?: number } = {},
@@ -3503,22 +3513,49 @@ export class Game {
     return r.props.some((pr) => !pr.dead && pr.solid && circleRect(x, y, p.r, pr.x, pr.y, pr.w, pr.h));
   }
 
+  /**
+   * The title screen's responsive layout, shared by drawing and hit-testing so
+   * the buttons, slider and guides never collide on a short or narrow window.
+   * Everything is stacked from the top with gaps and type scaled by `s`.
+   */
+  private titleLayout() {
+    const vw = this.vw;
+    const vh = this.vh;
+    const cx = vw / 2;
+    // Layout scale: shrinks fixed sizes on small windows, but never past legibility.
+    const s = clamp(Math.min(vw / 1500, vh / 950), 0.55, 1);
+    const btnW = Math.min(360, Math.max(230, vw - 56));
+    const btnH = Math.round(48 * Math.max(s, 0.72));
+    const btnGap = Math.round(14 * s) + 6;
+
+    let y = Math.round(vh * 0.15);
+    const eyebrowY = y;
+    const titleSize = Math.min(96, vw / 9, vh / 5.2);
+    const titleY = y + Math.round(titleSize * 0.75) + Math.round(26 * s);
+    const underlineY = titleY + Math.round(titleSize * 0.2) + Math.round(12 * s);
+    const diffY = underlineY + Math.round(30 * s) + 12;
+    const btn0Y = diffY + Math.round(34 * s) + 10;
+    const btn1Y = btn0Y + btnH + btnGap;
+    const volW = Math.min(300, vw - 72);
+    const vol = { x: cx - volW / 2, y: btn1Y + btnH + Math.round(24 * s) + 8, w: volW, h: 26 };
+    const promptY = vol.y + Math.round(46 * s) + 10;
+    // The keyboard map only when there is genuinely room for it.
+    const showControls = vh - promptY > 170 && vw >= 400;
+    const ctrlY = promptY + Math.round(20 * s) + 8;
+    const bestY = vh - 18;
+    return { s, cx, eyebrowY, titleSize, titleY, underlineY, diffY, btnW, btnH, btn0Y, btn1Y, vol, promptY, showControls, ctrlY, bestY };
+  }
+
   /** The two title buttons in screen space (CSS px) — draw and hit-test share these. */
   private titleButtons() {
-    const w = Math.min(360, Math.max(230, this.vw - 56));
-    const h = 48;
-    const x = this.vw / 2 - w / 2;
-    // Below the DIFFICULTY line, so the control guide has room to breathe.
-    const y = this.vh * 0.575;
-    return [{ x, y, w, h }, { x, y: y + h + 16, w, h }];
+    const L = this.titleLayout();
+    const x = L.cx - L.btnW / 2;
+    return [{ x, y: L.btn0Y, w: L.btnW, h: L.btnH }, { x, y: L.btn1Y, w: L.btnW, h: L.btnH }];
   }
 
   /** The volume slider sits between the buttons and the control guide. */
   private volumeSlider() {
-    const w = 300;
-    const x = this.vw / 2 - w / 2;
-    const y = this.vh * 0.575 + 2 * 48 + 16 + 30;
-    return { x, y, w, h: 26 };
+    return this.titleLayout().vol;
   }
 
   private setVolume(v: number) {
@@ -3547,18 +3584,19 @@ export class Game {
   private drawTitle(ctx: CanvasRenderingContext2D) {
     this.veil(ctx, 0.62);
     const t = this.titleT;
-    const cx = this.vw / 2;
+    const L = this.titleLayout();
+    const cx = L.cx;
 
-    this.text(ctx, 'A GUN-FU ARENA', cx, this.vh * 0.24, { size: 13, color: '#e8b54a', align: 'center', spacing: '10px' });
-    this.text(ctx, 'BABA YAGA', cx, this.vh * 0.24 + 82, { size: Math.min(96, this.vw / 9), color: '#f4f2ea', align: 'center', spacing: '6px' });
+    this.text(ctx, 'A GUN-FU ARENA', cx, L.eyebrowY, { size: 13 * Math.max(L.s, 0.85), color: '#e8b54a', align: 'center', spacing: `${10 * L.s}px` });
+    this.text(ctx, 'BABA YAGA', cx, L.titleY, { size: L.titleSize, color: '#f4f2ea', align: 'center', spacing: '6px' });
 
     // underline
     ctx.save();
     ctx.strokeStyle = '#8d1f24';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(cx - 150, this.vh * 0.24 + 104);
-    ctx.lineTo(cx + 150, this.vh * 0.24 + 104);
+    ctx.moveTo(cx - 150 * L.s, L.underlineY);
+    ctx.lineTo(cx + 150 * L.s, L.underlineY);
     ctx.stroke();
     ctx.restore();
     // --- menu: the run, or the job — click a button ---
@@ -3574,7 +3612,7 @@ export class Game {
       ctx.lineWidth = hot ? 2 : 1.5;
       ctx.stroke();
       ctx.restore();
-      const size = hot ? 20 : 15;
+      const size = (hot ? 20 : 15) * Math.max(L.s, 0.8);
       this.text(ctx, labels[i], b.x + b.w / 2, b.y + b.h / 2 + size * 0.35, {
         size,
         color: hot ? '#f2d98a' : '#8b8f9c',
@@ -3584,10 +3622,10 @@ export class Game {
     });
 
     const diff = DIFFS[this.diffIndex];
-    this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, this.vh * 0.52, { size: 13, color: '#f2d98a', align: 'center', spacing: '3px' });
+    this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, L.diffY, { size: 13 * Math.max(L.s, 0.85), color: '#f2d98a', align: 'center', spacing: '3px' });
 
     // --- volume slider: drag it, or use , and . ---
-    const s = this.volumeSlider();
+    const s = L.vol;
     const volGrab = this.volumeGrab();
     const volHover = volGrab !== null || (this.input.px >= s.x && this.input.px <= s.x + s.w && this.input.py >= s.y && this.input.py <= s.y + s.h);
     ctx.save();
@@ -3606,11 +3644,11 @@ export class Game {
     ctx.arc(kx, s.y + 11, volHover ? 9 : 7, 0, TAU);
     ctx.fill();
     ctx.restore();
-    this.text(ctx, `VOLUME ${Math.round(this.volume * 100)}%  ( , . )`, cx, s.y - 6, { size: 11, color: volHover ? '#e8e6df' : '#6b6f7d', align: 'center', spacing: '2px' });
-    if (this.muted) this.text(ctx, 'MUTED', s.x + s.w + 16, s.y + 15, { size: 11, color: '#ff8f6a', spacing: '2px' });
+    this.text(ctx, `VOLUME ${Math.round(this.volume * 100)}%  ( , . )${this.muted ? '  ·  MUTED' : ''}`, cx, s.y - 6, { size: 11, color: volHover ? '#e8e6df' : '#6b6f7d', align: 'center', spacing: '2px' });
 
     const pulse = 0.55 + Math.sin(t * 3) * 0.35;
-    this.text(ctx, 'CLICK A BUTTON  ·  ENTER STARTS THE SELECTED ONE', cx, this.vh * 0.755, { size: 13, color: '#f4f2ea', align: 'center', spacing: '3px', alpha: pulse });
+    const promptText = this.vw < 700 ? 'TAP A BUTTON TO BEGIN' : 'CLICK A BUTTON  ·  ENTER STARTS THE SELECTED ONE';
+    this.text(ctx, promptText, cx, L.promptY, { size: 13 * Math.max(L.s, 0.85), color: '#f4f2ea', align: 'center', spacing: '3px', alpha: pulse });
 
     const lines: [string, string][] = [
       ['MOVE', 'W A S D'],
@@ -3627,15 +3665,34 @@ export class Game {
       ['PAUSE', 'ESC'],
       ['VOLUME', ',  .'],
     ];
-    const y0 = this.vh * 0.82;
-    lines.forEach(([k, v], i) => {
-      const col = i % 3 === 0 ? cx - 380 : i % 3 === 1 ? cx - 60 : cx + 250;
-      const row = Math.floor(i / 3) * 20;
-      this.text(ctx, k, col, y0 + row, { size: 10, color: '#9aa0ad', spacing: '1px' });
-      this.text(ctx, v, col + 150, y0 + row, { size: 10, color: '#e8e6df', spacing: '1px' });
-    });
+    if (L.showControls) {
+      const cols = this.vw >= 860 ? 3 : 2;
+      const short = cols === 2;
+      // Compact labels so a narrow window never collides columns.
+      const shortLabels = ['MOVE', 'AIM', 'FIRE', 'WHIP', 'KNEE', 'CROUCH', 'RELOAD', 'SWAP', 'PICK', 'FOCUS', 'JOB 3D', 'PAUSE', 'VOL'];
+      const gridW = Math.min(this.vw - 24, cols * 330);
+      const gx = cx - gridW / 2;
+      const colW = gridW / cols;
+      const fs = cols === 3 ? 10 : 9;
+      lines.forEach(([k, v], i) => {
+        const c = i % cols;
+        const r = Math.floor(i / cols);
+        const x = gx + c * colW;
+        const yy = L.ctrlY + r * (cols === 3 ? 20 : 17);
+        const label = short ? (shortLabels[i] ?? k) : k;
+        this.text(ctx, label, x + (c > 0 ? 6 : 0), yy, { size: fs, color: '#9aa0ad', spacing: '1px' });
+        if (short) {
+          // Right-align the value inside its column, leaving a clear gutter
+          // before the next column's labels so nothing touches at any width.
+          const vwv = this.textW(ctx, v, fs, '1px');
+          this.text(ctx, v, x + colW - 16 - vwv, yy, { size: fs, color: '#e8e6df', spacing: '1px' });
+        } else {
+          this.text(ctx, v, x + 150, yy, { size: fs, color: '#e8e6df', spacing: '1px' });
+        }
+      });
+    }
 
-    this.text(ctx, `BEST ${this.best}   ·   SEED ${this.seedText}`, cx, this.vh * 0.96, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
+    this.text(ctx, `BEST ${this.best}   ·   SEED ${this.seedText}`, cx, L.bestY, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
   }
 
   private drawPaused(ctx: CanvasRenderingContext2D) {
