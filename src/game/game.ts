@@ -282,6 +282,8 @@ export class Game {
     const d = DIFFS[this.diffIndex];
     this.room = generateRoom(this.roomIndex, this.seed, d.budget);
     const r = this.room;
+    // Each biome gets its own key and tempo: the score travels with him.
+    this.audio.setBiome(r.biome.id);
     this.decals = new DecalLayer(r.w, r.h, (this.seed + this.roomIndex * 31) >>> 0);
     this.camera.setRoom(r.w, r.h);
     this.player.x = r.w / 2;

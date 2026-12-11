@@ -309,7 +309,28 @@ export class Audio {
   }
 
   private spb() {
-    return 60 / 76 / 4; // 76 bpm, sixteenth notes
+    return 60 / this.bpm / 4; // sixteenth notes; tempo is part of the biome's voice
+  }
+
+  /** Per-biome musical colour: [transpose in semitones, bpm]. */
+  private biomeTranspose = 0;
+  private bpm = 76;
+
+  setBiome(id: string) {
+    const table: Record<string, [number, number]> = {
+      continental: [0, 76], // home: the D-minor score as written
+      osaka: [3, 84],       // neon night: up a minor third, faster
+      berlin: [-2, 70],     // concrete: down a tone, slower, heavier
+      paris: [5, 78],       // left bank: up a fourth, romantic
+    };
+    const v = table[id] ?? table.continental;
+    this.biomeTranspose = v[0];
+    this.bpm = v[1];
+  }
+
+  /** Transpose a note frequency by the current biome's offset. */
+  private tf(f: number) {
+    return f * Math.pow(2, this.biomeTranspose / 12);
   }
 
   startMusic() {
@@ -369,7 +390,7 @@ export class Audio {
     const M1: [number, string][] = [[0, 'D3'], [3, 'A3'], [6, 'D4'], [8, 'F4'], [11, 'E4'], [14, 'A3']];
     const M2: [number, string][] = [[0, 'Bb2'], [3, 'F3'], [6, 'Bb3'], [8, 'D4'], [11, 'C4'], [14, 'G3']];
     const note = (bar ? M2 : M1).find((n) => n[0] === s);
-    if (note) this.piano(N[note[1]], t, 0.2);
+    if (note) this.piano(this.tf(N[note[1]]), t, 0.2);
 
     // --- string pad: one chord per bar, slow attack, long reverb tail.
     if (s === 0) {
@@ -379,7 +400,7 @@ export class Audio {
         for (const det of [-6, 6]) {
           const o = ctx.createOscillator();
           o.type = 'sawtooth';
-          o.frequency.value = freq;
+          o.frequency.value = this.tf(freq);
           o.detune.value = det;
           const lp = ctx.createBiquadFilter();
           lp.type = 'lowpass';
@@ -428,7 +449,7 @@ export class Audio {
       if (s === 4 || s === 12) {
         const o = ctx.createOscillator();
         o.type = 'sine';
-        o.frequency.setValueAtTime(s === 4 ? N.D2 : N.A2, t);
+        o.frequency.setValueAtTime(this.tf(s === 4 ? N.D2 : N.A2), t);
         o.frequency.exponentialRampToValueAtTime(36, t + 0.3);
         const g = ctx.createGain();
         g.gain.setValueAtTime(0.0001, t);
