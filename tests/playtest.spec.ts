@@ -993,3 +993,32 @@ test('trophies unlock during a run and survive a reload', async ({ page }) => {
   expect(after).toContain('first-blood');
   expect(after).toContain('tonic');
 });
+
+test('the city sounds different in every biome', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const bed = (id: string) => page.evaluate((b) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const a: any = (window.__game as any).audio;
+    a.setBiome(b);
+    return { id: a.ambienceId, type: a.ambFilter?.type, freq: a.ambFilter?.frequency.value };
+  }, id);
+
+  // Osaka is the rain: the bed becomes a bright hiss, not a room tone.
+  await bed('osaka');
+  await expect.poll(async () => (await bed('osaka')).freq, { timeout: 4000 }).toBeGreaterThan(900);
+  expect((await bed('osaka')).type).toBe('bandpass');
+
+  // Berlin is the concrete: the bed sinks to a rumble.
+  await bed('berlin');
+  await expect.poll(async () => (await bed('berlin')).freq, { timeout: 4000 }).toBeLessThan(600);
+  expect((await bed('berlin')).type).toBe('lowpass');
+
+  // And home is home: the hotel room tone.
+  const home = await bed('continental');
+  expect(home.id).toBe('continental');
+  expect(home.type).toBe('lowpass');
+  expect(home.freq).toBeLessThan(600);
+});

@@ -76,6 +76,24 @@ export class Audio {
     const nd = nb.getChannelData(0);
     for (let i = 0; i < nlen; i++) nd[i] = Math.random() * 2 - 1;
     this.noise = nb;
+
+    // The ambience bed: a looping noise source behind one filter whose voice
+    // changes with the biome — room tone, rain hiss, concrete rumble.
+    const ambBus = ctx.createGain();
+    ambBus.gain.value = 0.0001;
+    const ambFilter = ctx.createBiquadFilter();
+    ambFilter.type = 'lowpass';
+    ambFilter.frequency.value = 420;
+    ambFilter.Q.value = 0.5;
+    const ambSrc = ctx.createBufferSource();
+    ambSrc.buffer = nb;
+    ambSrc.loop = true;
+    ambSrc.connect(ambFilter);
+    ambFilter.connect(ambBus);
+    ambBus.connect(master);
+    ambSrc.start();
+    this.ambBus = ambBus;
+    this.ambFilter = ambFilter;
   }
 
   resume() {
@@ -314,6 +332,13 @@ export class Audio {
   private nextNoteTime = 0;
   private step = 0;
   musicOn = true;
+  /** The ambience bed: the city, audible from outside, whatever the score says. */
+  private ambBus: GainNode | null = null;
+  private ambFilter: BiquadFilterNode | null = null;
+  private ambienceOn = false;
+  private ambGain = 0.045;
+  /** Which city the ear is in; setBiome keeps this honest. */
+  ambienceId = 'continental';
   /** 0 = alone in the room, 1 = the room is fighting. Drives the combat layer. */
   private intensity = 0.25;
   private intensityTarget = 0.25;
@@ -347,6 +372,23 @@ export class Audio {
     const v = table[id] ?? table.continental;
     this.biomeTranspose = v[0];
     this.bpm = v[1];
+    // What the city sounds like from outside: [filter type, frequency, gain].
+    const bed: Record<string, [BiquadFilterType, number, number]> = {
+      continental: ['lowpass', 420, 0.045], // hotel room tone
+      osaka: ['bandpass', 1800, 0.075],     // rain hiss over the neon
+      berlin: ['lowpass', 240, 0.07],       // concrete rumble
+      paris: ['bandpass', 700, 0.045],      // street murmur
+    };
+    const b = bed[id] ?? bed.continental;
+    this.ambienceId = id;
+    this.ambGain = b[2];
+    if (this.ctx && this.ambFilter && this.ambBus) {
+      const t = this.ctx.currentTime;
+      this.ambFilter.type = b[0];
+      this.ambFilter.frequency.setTargetAtTime(b[1], t, 0.8);
+      this.ambFilter.Q.value = b[0] === 'bandpass' ? 0.8 : 0.5;
+      if (this.ambienceOn) this.ambBus.gain.setTargetAtTime(b[2], t, 1.2);
+    }
   }
 
   /** Transpose a note frequency by the current biome's offset. */
@@ -358,6 +400,9 @@ export class Audio {
     this.init();
     if (!this.ctx || !this.musicBus || this.musicTimer !== null) return;
     this.musicBus.gain.setTargetAtTime(0.5, this.ctx.currentTime, 1.2);
+    // The city comes up with the score.
+    this.ambienceOn = true;
+    if (this.ambBus) this.ambBus.gain.setTargetAtTime(this.ambGain, this.ctx.currentTime, 1.4);
     this.nextNoteTime = this.ctx.currentTime + 0.1;
     this.step = 0;
     this.musicTimer = window.setInterval(() => this.schedule(), 25);
@@ -367,6 +412,8 @@ export class Audio {
     if (this.musicTimer !== null) window.clearInterval(this.musicTimer);
     this.musicTimer = null;
     if (this.musicBus && this.ctx) this.musicBus.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.6);
+    this.ambienceOn = false;
+    if (this.ambBus && this.ctx) this.ambBus.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.8);
   }
 
   private schedule() {
