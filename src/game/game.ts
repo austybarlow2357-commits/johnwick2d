@@ -3723,7 +3723,9 @@ export class Game {
     });
 
     const diff = DIFFS[this.diffIndex];
-    this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)`, cx, L.diffY, { size: 13 * Math.max(L.s, 0.85), color: '#f2d98a', align: 'center', spacing: '3px' });
+    // Show what the difficulty is worth: a harder run pays more per kill.
+    const pay = diff.score === 1 ? '' : `  ·  KILLS PAY ×${diff.score}`;
+    this.text(ctx, `DIFFICULTY: ${diff.name}  (1 / 2 / 3)${pay}`, cx, L.diffY, { size: 13 * Math.max(L.s, 0.85), color: '#f2d98a', align: 'center', spacing: '3px' });
 
     // --- volume slider: drag it, or use , and . ---
     const s = L.vol;
