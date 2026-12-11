@@ -80,6 +80,18 @@ public class JobGame : MonoBehaviour
     hud.Banner("THE JOB", "five waves — walk the rooms — daisy is inside");
   }
 
+  readonly HashSet<string> warned = new HashSet<string>();
+
+  /// <summary>Run one subsystem's update; a throw logs once and the loop lives.</summary>
+  void Tick(string who, System.Action act)
+  {
+    try { act(); }
+    catch (System.Exception e)
+    {
+      if (warned.Add(who)) Debug.Log("JOB WARN " + who + ": " + e);
+    }
+  }
+
   void Update()
   {
     float dt = Mathf.Min(Time.deltaTime, 0.05f);
@@ -109,10 +121,12 @@ public class JobGame : MonoBehaviour
     }
     else if (phase == "play")
     {
-      player.Update0(dt, locked);
-      rifle.Update0(dt);
-      daisy.Update0(dt);
-      for (int i = hosts.Count - 1; i >= 0; i--) hosts[i].Update0(dt);
+      // Each subsystem guarded: one bad frame logs once and the loop lives,
+      // instead of an exception killing the whole update and freezing the game.
+      Tick("player", () => player.Update0(dt, locked));
+      Tick("rifle", () => rifle.Update0(dt));
+      Tick("daisy", () => daisy.Update0(dt));
+      for (int i = hosts.Count - 1; i >= 0; i--) { int k = i; Tick("host" + k, () => hosts[k].Update0(dt)); if (hosts[k].Gone) hosts.RemoveAt(k); }
 
       if (Input.GetMouseButtonDown(0) && locked) rifle.TryFire();
       if (Input.GetKeyDown(KeyCode.R)) rifle.Reload();

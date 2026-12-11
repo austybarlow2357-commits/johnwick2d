@@ -28,6 +28,9 @@ public class Host : MonoBehaviour
   Vector2 lungeDir;
   Vector3 enterTarget;
   GameObject root;
+  /// <summary>True once the corpse has finished falling and the root is gone —
+  /// the game prunes these so a dead host stops being updated.</summary>
+  public bool Gone => root == null;
   Transform legL, legR, armL, armR;
   Material suitMat;
   readonly List<Shot> shots = new List<Shot>();
@@ -123,10 +126,11 @@ public class Host : MonoBehaviour
   {
     if (!alive)
     {
+      if (root == null) return;
       deathT += dt;
       root.transform.localEulerAngles = new Vector3(0, face, Mathf.Min(88, deathT * 300));
       if (deathT > 1.0f) root.transform.position = pos + Vector3.down * ((deathT - 1.0f) * 3.2f);
-      if (deathT > 2.4f) Destroy(root);
+      if (deathT > 2.4f) { Destroy(root); root = null; }
       return;
     }
 

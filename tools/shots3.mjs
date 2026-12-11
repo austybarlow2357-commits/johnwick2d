@@ -87,9 +87,14 @@ const walkTo = async (targetX) => {
 await look(0);
 await p.screenshot({ path: 'shots/rm-lobby.png' });
 
-// 2. The bar: walk east through the inner door, then look at the bar wall.
+// 2. The bar: walk east through the inner door, back off to mid-room,
+//    then look at the bar wall.
 await look(90);
 await walkTo(205);
+await p.keyboard.down('KeyD');
+await p.waitForTimeout(1200);
+await p.keyboard.up('KeyD');
+await p.waitForTimeout(250);
 await look(0);
 await p.screenshot({ path: 'shots/rm-bar.png' });
 

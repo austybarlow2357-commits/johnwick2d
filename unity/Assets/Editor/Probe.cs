@@ -20,8 +20,8 @@ public static class Probe
       if (x + rad >= b.minX && x - rad <= b.maxX && z + rad >= b.minZ && z - rad <= b.maxZ)
         Debug.Log("BLOCK x " + b.minX + ".." + b.maxX + " z " + b.minZ + ".." + b.maxZ);
     foreach (var b in r.colliders)
-      if (b.minX <= 300 && b.maxX >= 75 && b.minZ <= 50.8f && b.maxZ >= 47.8f)
-        Debug.Log("LANE x " + b.minX + ".." + b.maxX + " z " + b.minZ + ".." + b.maxZ);
+      if (b.minX <= 185 && b.maxX >= 160 && b.minZ <= 56 && b.maxZ >= 44)
+        Debug.Log("NEAR x " + b.minX + ".." + b.maxX + " z " + b.minZ + ".." + b.maxZ);
     Debug.Log("DOORS " + string.Join(" | ", r.innerDoors.ConvertAll(v => v.x + "," + v.y)));
   }
 }

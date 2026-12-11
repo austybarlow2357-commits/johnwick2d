@@ -40,12 +40,12 @@ public class Rooms
   public readonly List<float> lampBase = new List<float>();
 
   // The Continental, straight from the 2D palette.
-  static readonly Color FloorA = Hex("#b7a184");
-  static readonly Color Grout = Hex("#9d8a70");
+  static readonly Color FloorA = Hex("#9c8768");
+  static readonly Color Grout = Hex("#857252");
   static readonly Color FloorWood = Hex("#96703f");
   static readonly Color FloorWoodAlt = Hex("#8d6839");
   static readonly Color GroutWood = Hex("#6d4f2b");
-  static readonly Color FloorSlab = Hex("#a5a199");
+  static readonly Color FloorSlab = Hex("#97907e");
   static readonly Color Wall = Hex("#8f8468");
   static readonly Color Trim = Hex("#e6ddc6");
   static readonly Color Wainscot = Hex("#4a3d26");
@@ -65,11 +65,11 @@ public class Rooms
   static readonly Color Glass = Hex("#35405e");
   static readonly Color SofaCloth = Hex("#5d4a63");
   static readonly Color SofaClothAlt = Hex("#46586b");
-  static readonly Color RugLobby = Hex("#66322c");
+  static readonly Color RugLobby = Hex("#63302a");
   static readonly Color RugLobbyEdge = Hex("#8a4a3c");
-  static readonly Color RugBar = Hex("#333f55");
+  static readonly Color RugBar = Hex("#2c374b");
   static readonly Color RugBarEdge = Hex("#54648a");
-  static readonly Color RugStudy = Hex("#2c4a44");
+  static readonly Color RugStudy = Hex("#27423b");
   static readonly Color RugStudyEdge = Hex("#4a7a6e");
   static readonly Color FireGlow = Hex("#ff9a3c");
   static readonly Color Leaf = Hex("#3f6b3a");
@@ -109,7 +109,7 @@ public class Rooms
   public Rooms Build(int seed)
   {
     var rnd = new System.Random(seed);
-    RenderSettings.ambientLight = new Color(0.16f, 0.17f, 0.22f);
+    RenderSettings.ambientLight = new Color(0.1f, 0.105f, 0.14f);
     RenderSettings.fog = true;
     RenderSettings.fogMode = FogMode.Exponential;
     RenderSettings.fogColor = Night;
@@ -119,7 +119,7 @@ public class Rooms
     var moon = new GameObject("moon").AddComponent<Light>();
     moon.type = LightType.Directional;
     moon.color = Moon;
-    moon.intensity = 0.55f;
+    moon.intensity = 0.22f;
     moon.transform.rotation = Quaternion.Euler(52f, 168f, 0f);
 
     // The street outside, so the entry doors open onto something.
@@ -174,6 +174,12 @@ public class Rooms
       Box("rail", wx, 20.6f, 0.7f, 18.5f, 1.1f, D - 0.45f, Mat(Trim), false);
     }
 
+    // Framed art between the windows: the way a real house hangs a wall.
+    var art = new Color[] { Hex("#7a4a3a"), Hex("#3a5a4a"), Hex("#4a4a6a") };
+    Box("artframe", cx, 10.5f, 8, 13, 0.9f, D - 0.45f, Mat(WoodDark), false);
+    Box("artcanvas", cx, 11.2f, 6.6f, 10, 0.9f, D - 1f, Mat(art[i % 3]), false);
+    Box("artbar", cx, 19f, 0.8f, 13.6f, 1f, D - 0.9f, Mat(Brass), false);
+
     // Partition walls: two segments and a lintel, with the door gap where the
     // hosts and Daisy will pass between rooms. The gap is wide enough that a
     // 1.5-radius body clears it without scraping the jambs.
@@ -203,7 +209,7 @@ public class Rooms
     {
       Chandelier(cx, D * 0.5f);
       for (int s = 0; s < 2; s++)
-        Sconce(cx + (s == 0 ? -42 : 42), D * 0.5f, H - 3.5f, 1.2f, 120);
+        Sconce(cx + (s == 0 ? -42 : 42), D * 0.5f, H - 3.5f, 1.0f, 120);
     }
 
     // Furniture, on the blueprint — one anchored arrangement per room.
@@ -326,7 +332,7 @@ public class Rooms
     cord.GetComponent<MeshRenderer>().sharedMaterial = Mat(Metal);
     Object.Destroy(cord.GetComponent<Collider>());
     var l = ch.AddComponent<Light>();
-    l.type = LightType.Point; l.color = LightCol; l.intensity = 0.9f; l.range = 110;
+    l.type = LightType.Point; l.color = LightCol; l.intensity = 1.4f; l.range = 95;
     lamps.Add(l); lampBase.Add(l.intensity);
   }
 
@@ -357,7 +363,7 @@ public class Rooms
     shade.transform.localScale = new Vector3(3.4f, 1.4f, 3.4f);
     shade.GetComponent<MeshRenderer>().sharedMaterial = Mat(Hex("#e8c98f"), true, 1.6f);
     Object.Destroy(shade.GetComponent<Collider>());
-    Sconce(x, z, 9.2f, 0.9f, 90);
+    Sconce(x, z, 9.2f, 1.0f, 90);
   }
 
   void StreetLamp(float x, float z)
@@ -372,7 +378,7 @@ public class Rooms
     head.transform.localScale = Vector3.one * 3f;
     head.GetComponent<MeshRenderer>().sharedMaterial = Mat(LightCol, true, 2.4f);
     Object.Destroy(head.GetComponent<Collider>());
-    Sconce(x, z, 19f, 1.1f, 160);
+    Sconce(x, z, 19f, 0.8f, 160);
   }
 
   // -- the blueprint: one anchored arrangement per room -----------------------
@@ -420,9 +426,20 @@ public class Rooms
     // The bar: counter with a stone slab and a brass foot rail, bottles on a
     // shelf behind, stools in front — the focal wall of the room.
     Box("barbody", cx, 0, 4.4f, 64, 10, 84, Mat(WoodDark), true);
-    Box("barslab", cx, 4.4f, 0.8f, 66, 12, 84, Mat(Stone), false);
+    Box("barslab", cx, 4.4f, 0.8f, 66, 12, 84, Mat(Wood), false);
     Box("barrail", cx, 1.6f, 0.5f, 64, 0.8f, 77.5f, Mat(Brass), false);
     colliders.Add(new Box2(cx - 33, cx + 33, 78, 90));
+    // Pendants over the counter — the bar's own pool of warm light.
+    for (int p = 0; p < 2; p++)
+    {
+      float px = cx + (p == 0 ? -16 : 16);
+      var shade = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+      shade.transform.position = new Vector3(px, 15f, 84);
+      shade.transform.localScale = new Vector3(3.2f, 1.2f, 3.2f);
+      shade.GetComponent<MeshRenderer>().sharedMaterial = Mat(Hex("#e8c98f"), true, 1.6f);
+      Object.Destroy(shade.GetComponent<Collider>());
+      Sconce(px, 84, 14.2f, 0.6f, 70);
+    }
     Box("backbar", cx, 0, 9f, 64, 3, 96, Mat(WoodDark), false);
     for (int s = 0; s < 2; s++)
     {
