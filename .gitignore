@@ -15,3 +15,7 @@ unity/Build
 unity/.vs
 unity/Modules
 unity/UserSettings
+
+public/unity/Build/unity.data
+public/unity/Build/unity.framework.js
+public/unity/Build/unity.wasm

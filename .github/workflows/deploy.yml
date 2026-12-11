@@ -24,6 +24,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Unpack the Unity build
+        # Static hosting serves .gz as application/gzip with no Content-Encoding,
+        # so the loader parses gzip bytes as JS. Ship plain files instead.
+        run: |
+          for f in public/unity/Build/*.gz; do gunzip -kc "$f" > "${f%.gz}"; done
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

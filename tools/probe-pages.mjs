@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
+const p = await b.newPage();
+p.on('console', (m) => console.log('CON', m.type(), m.text().slice(0, 160)));
+p.on('pageerror', (e) => console.log('PAGEERR', String(e).slice(0, 160)));
+p.on('response', (r) => { const u = r.url(); if (u.includes('unity')) console.log('NET', r.status(), u.replace('https://austybarlow2357-commits.github.io/johnwick2d/', '')); });
+p.on('requestfailed', (r) => console.log('FAILED', r.url().slice(-40), r.failure()?.errorText));
+await p.goto('https://austybarlow2357-commits.github.io/johnwick2d/unity/', { waitUntil: 'load' });
+await p.waitForTimeout(6000);
+const banner = await p.evaluate(() => document.getElementById('unity-warning')?.innerText?.slice(0, 200));
+console.log('BANNER', JSON.stringify(banner));
+await b.close();
