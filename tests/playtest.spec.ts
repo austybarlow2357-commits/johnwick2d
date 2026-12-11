@@ -962,3 +962,34 @@ test('the sentinel holds his ground and fans heavy shells', async ({ page }) => 
   expect(res.fan, 'the fan is four shells').toBe(4);
   expect(res.maxHp, 'he is built to take a beating').toBeGreaterThanOrEqual(150);
 });
+
+test('trophies unlock during a run and survive a reload', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    // First blood: one kill, and the trophy callout goes on screen.
+    g.spawnEnemy('rusher', g.player.x + 60, g.player.y);
+    const e = g.enemies[g.enemies.length - 1];
+    g.damageEnemy(e, 99999, 0);
+    // The tonic: drink it, and earn that trophy too.
+    g.collect({ kind: 'tonic', x: g.player.x, y: g.player.y, vx: 0, vy: 0, t: 0, value: 1 });
+    return { ach: [...g.ach], toasts: g.achToasts.length };
+  });
+  expect(res.ach).toContain('first-blood');
+  expect(res.ach).toContain('tonic');
+  expect(res.toasts, 'the trophy callout is on screen').toBeGreaterThan(0);
+
+  // Photograph the callout while it lives.
+  await page.screenshot({ path: 'shots/pw-trophy.png' });
+
+  // It persists: the arena remembers between runs.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#boot')).toHaveCount(0);
+  const after = await page.evaluate(() => [...(window.__game as any).ach]);
+  expect(after).toContain('first-blood');
+  expect(after).toContain('tonic');
+});

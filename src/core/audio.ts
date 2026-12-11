@@ -269,6 +269,13 @@ export class Audio {
     this.tone({ freq: base * 1.5, dur: 0.12, gain: 0.11, type: 'triangle', send: 0.4, delay: 0.07 });
   }
 
+  /** The trophy fanfare: three bright rising notes. */
+  achievement() {
+    [880, 1108.7, 1318.5].forEach((f, i) =>
+      this.tone({ freq: f, dur: 0.16, gain: 0.12, type: 'triangle', send: 0.45, delay: i * 0.09 }),
+    );
+  }
+
   /** The mop swing: a wet woosh. */
   mop() {
     this.burst({ dur: 0.34, gain: 0.4, freq: 900, q: 0.7, sweepTo: 180, send: 0.5 });

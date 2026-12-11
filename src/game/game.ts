@@ -53,6 +53,26 @@ const DIFFS = [
 /** Multi-kill callouts, John Wick style. */
 const STREAK_TITLES = ['DOUBLE KILL', 'TRIPLE KILL', 'QUAD KILL', 'RAMPAGE', 'OVERKILL', 'GODLIKE', 'LEGENDARY'];
 
+/** Trophies: things the arena remembers between runs. */
+const ACHIEVEMENTS = [
+  { id: 'first-blood', name: 'FIRST BLOOD', sub: 'the first of many' },
+  { id: 'double', name: 'DOUBLE TROUBLE', sub: 'two in the same breath' },
+  { id: 'boss', name: 'THE CLEANER', sub: 'the mop has been answered' },
+  { id: 'kane', name: 'DEAF AND DANGEROUS', sub: 'kane, put down' },
+  { id: 'winston', name: 'THE MANAGER SIGNS', sub: 'winston, down' },
+  { id: 'ronin', name: 'BLADE QUIETED', sub: "the ronin's last duel" },
+  { id: 'tonic', name: 'THE TONIC', sub: 'eight seconds of heavy hands' },
+  { id: 'katana', name: 'THE BLADE', sub: 'the whip is retired' },
+  { id: 'arsenal', name: 'THE ARMOURER', sub: 'five guns in the kit, ever' },
+  { id: 'flawless', name: 'NOT A HAIR OUT OF PLACE', sub: 'a room cleared untouched' },
+  { id: 'professional', name: 'PROFESSIONAL', sub: 'a room cleared on professional' },
+  { id: 'deeper', name: 'DEEPER', sub: 'the second floor is yours' },
+  { id: 'kills-100', name: 'ONE HUNDRED', sub: 'a hundred career kills' },
+  { id: 'kills-500', name: 'FIVE HUNDRED', sub: 'five hundred career kills' },
+  { id: 'kata-10', name: 'GUN KATA ×10', sub: 'ten in one breath' },
+  { id: 'regular', name: 'A REGULAR', sub: 'ten runs at the Continental' },
+];
+
 /** Each boss wears his own suit. */
 const BOSS_SUITS: Record<string, Suit> = {
   boss: { jacket: '#0f1015', shirt: '#f4f5f8', tie: '#c9a24a', hair: '#14131a', skin: '#d2a071', accent: '#e8b54a', hat: 'fedora' },
@@ -168,6 +188,10 @@ export class Game {
   private streakT = 0;
   /** THE TONIC: seconds of ×1.5 damage left on the clock. */
   tonicT = 0;
+  /** Trophies won, across every run. */
+  ach = new Set<string>();
+  private achToasts: { name: string; sub: string; t: number; max: number }[] = [];
+  private gunsEver = new Set<string>();
   gameOverT = 0;
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
@@ -206,6 +230,13 @@ export class Game {
     this.careerKills = Number(localStorage.getItem('baba-yaga-kills') ?? 0) || 0;
     this.careerDeepest = Number(localStorage.getItem('baba-yaga-deepest') ?? 0) || 0;
     this.careerBestKata = Number(localStorage.getItem('baba-yaga-kata') ?? 0) || 0;
+    // Trophies and the armoury ledger survive every run between them.
+    try {
+      for (const id of JSON.parse(localStorage.getItem('baba-yaga-ach') ?? '[]')) this.ach.add(String(id));
+    } catch { /* a broken save simply starts empty */ }
+    try {
+      for (const id of JSON.parse(localStorage.getItem('baba-yaga-guns') ?? '[]')) this.gunsEver.add(String(id));
+    } catch { /* same */ }
     const savedDiff = Number(localStorage.getItem('baba-yaga-diff') ?? NaN);
     if (Number.isInteger(savedDiff) && savedDiff >= 0 && savedDiff < DIFFS.length) this.diffIndex = savedDiff;
     const savedVol = Number(localStorage.getItem('baba-yaga-vol') ?? NaN);
@@ -406,6 +437,11 @@ export class Game {
     if (this.state === 'title' || this.state === 'gameover') {
       this.roomFadeEnd = 0;
       this.roomSwap = false;
+    }
+    // Trophy callouts tick in every state: career ones land at game over.
+    if (this.achToasts.length) {
+      for (const t of this.achToasts) t.t -= dt;
+      this.achToasts = this.achToasts.filter((t) => t.t > 0);
     }
 
     switch (this.state) {
@@ -1874,6 +1910,17 @@ export class Game {
     else this.audio.hit();
   }
 
+  /** Win a trophy: it is remembered forever, and it calls out once. */
+  private unlock(id: string) {
+    if (this.ach.has(id)) return;
+    const def = ACHIEVEMENTS.find((a) => a.id === id);
+    if (!def) return;
+    this.ach.add(id);
+    localStorage.setItem('baba-yaga-ach', JSON.stringify([...this.ach]));
+    this.achToasts.push({ name: def.name, sub: def.sub, t: 2.8, max: 2.8 });
+    this.audio.achievement();
+  }
+
   private killEnemy(e: Enemy, dir: number) {
     e.alive = false;
     e.deathT = 0;
@@ -1882,6 +1929,12 @@ export class Game {
     this.kills++;
     this.player.kills++;
     this.room.kills++;
+
+    // Trophies: the arena keeps score of these, not just the floor.
+    this.unlock('first-blood');
+    if (this.streakN >= 2) this.unlock('double');
+    if (e.isBoss) this.unlock(e.kind);
+    if (e.kind === 'ronin') this.unlock('ronin');
 
     // Gun kata.
     this.combo++;
@@ -2053,6 +2106,7 @@ export class Game {
         this.fx.text(p.x, p.y - 40, 'THE TONIC', '#f2d98a', 17);
         this.fx.text(p.x, p.y - 62, '×1.5 DAMAGE', '#e8b54a', 12);
         this.audio.coin();
+        this.unlock('tonic');
         break;
       case 'katana': {
         // The whip is retired. In its place: a blade that answers to a hand.
@@ -2061,6 +2115,7 @@ export class Game {
         this.fx.text(p.x, p.y - 62, 'the whip is retired', '#c9c6bd', 12);
         this.score += 200;
         this.audio.ui(true);
+        this.unlock('katana');
         break;
       }
       case 'weapon': {
@@ -2069,6 +2124,10 @@ export class Game {
         pushKit(this.kit.guns, id);
         for (const m of ws.mods) if (!this.kit.mods.includes(m)) pushKit(this.kit.mods, m);
         const dropped = p.weapons.length >= 2 ? p.weapons[p.slot] : null;
+        // The armoury ledger: every gun ever carried, across every run.
+        this.gunsEver.add(id);
+        localStorage.setItem('baba-yaga-guns', JSON.stringify([...this.gunsEver]));
+        if (this.gunsEver.size >= 5) this.unlock('arsenal');
         if (p.weapons.length < 2) {
           p.weapons.push(ws);
           p.slot = p.weapons.length - 1;
@@ -2359,6 +2418,12 @@ export class Game {
         localStorage.setItem('baba-yaga-kills', String(this.careerKills));
         localStorage.setItem('baba-yaga-deepest', String(this.careerDeepest));
         localStorage.setItem('baba-yaga-kata', String(this.careerBestKata));
+        // The career trophies, judged on the totals that just landed.
+        if (this.careerKills >= 100) this.unlock('kills-100');
+        if (this.careerKills >= 500) this.unlock('kills-500');
+        if (this.careerBestKata >= 10) this.unlock('kata-10');
+        if (this.careerRuns >= 10) this.unlock('regular');
+        if (this.careerDeepest >= 2) this.unlock('deeper');
       }
     }
   }
@@ -2391,6 +2456,8 @@ export class Game {
       this.audio.clear();
       this.grade = { letter: this.gradeForRoom(), t: 3 };
       this.banner = { title: 'ROOM CLEAR', sub: this.room.name, t: 1.6, max: 1.6 };
+      if (r.damageTaken === 0) this.unlock('flawless');
+      if (this.diffIndex === 0) this.unlock('professional');
       // Top up mags between rooms.
       for (const ws of this.player.weapons) {
         ws.reserve = Math.min(ws.def.reserveMax, ws.reserve + Math.round(ws.def.reserveMax * 0.3));
@@ -3632,6 +3699,20 @@ export class Game {
       ctx.restore();
     }
 
+    // --- trophies ---
+    if (this.achToasts.length) {
+      const t = this.achToasts[0];
+      const age = t.max - t.t;
+      const a = age < 0.15 ? age / 0.15 : Math.min(1, t.t / 0.35);
+      ctx.save();
+      ctx.globalAlpha = a;
+      const ty = this.vh * 0.15;
+      this.text(ctx, '★  TROPHY  ★', this.vw / 2, ty, { size: 11, color: '#e8b54a', align: 'center', spacing: '4px' });
+      this.text(ctx, t.name, this.vw / 2, ty + 21, { size: 21, color: '#f2d98a', align: 'center', spacing: '5px' });
+      this.text(ctx, t.sub, this.vw / 2, ty + 41, { size: 12, color: '#b9b4a6', align: 'center', spacing: '2px' });
+      ctx.restore();
+    }
+
     // --- grade ---
     if (this.grade) {
       const g = this.grade;
@@ -3948,7 +4029,12 @@ export class Game {
       });
     }
 
-    this.text(ctx, `BEST ${this.best}${this.careerBestKata > 0 ? `   ·   KATA ×${this.careerBestKata}` : ''}   ·   SEED ${this.seedText}`, cx, L.bestY, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
+    const trophy = this.ach.size > 0 ? `   ·   TROPHIES ${this.ach.size}/${ACHIEVEMENTS.length}` : '';
+    this.text(ctx, `BEST ${this.best}${this.careerBestKata > 0 ? `   ·   KATA ×${this.careerBestKata}` : ''}${this.vw >= 560 ? trophy : ''}   ·   SEED ${this.seedText}`, cx, L.bestY, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
+    if (trophy && this.vw < 560) {
+      // Narrow windows: the trophy count gets its own line below.
+      this.text(ctx, trophy.trim(), cx, L.bestY + 16, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
+    }
   }
 
   private drawPaused(ctx: CanvasRenderingContext2D) {
