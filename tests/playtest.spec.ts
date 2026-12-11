@@ -826,3 +826,41 @@ test('the longest gun kata is remembered across runs', async ({ page }) => {
   expect(after, 'the top kata survives a reload').toBe(9);
   await page.screenshot({ path: 'shots/pw-kata.png' });
 });
+
+test('leaving through the door fades to black and into the next room', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  // The fade only ticks inside a live run: wait for the playing state.
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const started = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    (window as any).__room0 = g.roomIndex;
+    g.leaveRoom();
+    return g.roomFadeT;
+  });
+  expect(started, 'the fade starts on leaving').toBeGreaterThan(0);
+
+  // Headless can throttle rAF hard, so poll rather than fixed waits: the
+  // rooms swap at the fade's peak, and the fade ends clean.
+  await expect
+    .poll(async () => page.evaluate(() => (window.__game as any).roomIndex), { timeout: 15_000 })
+    .toBe((await page.evaluate(() => (window as any).__room0)) + 1);
+  await expect
+    .poll(async () => page.evaluate(() => (window.__game as any).roomFadeT), { timeout: 15_000 })
+    .toBe(0);
+
+  // Photograph the blackout itself: pin the fade at its peak and hold it
+  // there, because the screenshot itself takes longer than one fade.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    (window as any).__pin = setInterval(() => {
+      g.roomFadeEnd = performance.now() + 288;
+    }, 16);
+  });
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: 'shots/pw-roomfade.png' });
+  await page.evaluate(() => clearInterval((window as any).__pin));
+});

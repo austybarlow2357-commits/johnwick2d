@@ -167,6 +167,14 @@ export class Game {
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
   private fadeState = '';
+  /** The room-to-room fade: out to black, swap at the peak, back in.
+   *  A deadline on the real clock — a throttled tab must not stretch it. */
+  private roomFadeEnd = 0;
+  private roomSwap = false;
+
+  private get roomFadeT(): number {
+    return this.roomFadeEnd <= 0 ? 0 : Math.max(0, (this.roomFadeEnd - performance.now()) / 1000);
+  }
   titleT = 0;
   muted = false;
   glows: Glow[] = [];
@@ -387,6 +395,12 @@ export class Game {
       this.fadeT = 0.4;
     }
     this.fadeT = Math.max(0, this.fadeT - dt);
+    // The room fade only belongs to a live run. Paused keeps its pending
+    // swap: the clock runs on, so resuming finishes the transition at once.
+    if (this.state === 'title' || this.state === 'gameover') {
+      this.roomFadeEnd = 0;
+      this.roomSwap = false;
+    }
 
     switch (this.state) {
       case 'title': this.updateTitle(dt); break;
@@ -610,8 +624,8 @@ export class Game {
     this.exitAngle = null;
     this.exitDwell = 0;
     this.audio.ui(true);
-    this.roomIndex++;
-    this.newRoom();
+    this.roomFadeEnd = performance.now() + 560;
+    this.roomSwap = true;
   }
 
   private applyGear(id: string) {
@@ -644,6 +658,14 @@ export class Game {
       return;
     }
     if (this.input.wasPressed('KeyQ') || this.input.btnPressed('swap')) this.swapWeapon();
+
+    // The room fade runs on the real clock: out to black, the rooms swap at
+    // the peak, and the new one fades back in.
+    if (this.roomSwap && this.roomFadeT <= 0.28) {
+      this.roomSwap = false;
+      this.roomIndex++;
+      this.newRoom();
+    }
 
     // Hit stop: everything freezes for a few frames. This is most of the juice.
     if (this.hitStop > 0) {
@@ -2501,8 +2523,19 @@ export class Game {
     this.drawExitArrow(ctx, performance.now() / 1000);
     this.drawEnemyMarkers(ctx);
     this.drawHud(ctx);
+    this.drawRoomFade(ctx);
     this.drawOverlays(ctx);
     this.drawFade(ctx);
+  }
+
+  /** The blackout between rooms: a triangle wave that peaks when the swap. */
+  private drawRoomFade(ctx: CanvasRenderingContext2D) {
+    if (this.roomFadeT <= 0 || this.state !== 'playing') return;
+    const k = clamp(1 - Math.abs(this.roomFadeT - 0.28) / 0.28, 0, 1);
+    ctx.save();
+    ctx.fillStyle = `rgba(6,7,11,${k * 0.96})`;
+    ctx.fillRect(0, 0, this.vw, this.vh);
+    ctx.restore();
   }
 
   /**
