@@ -1,5 +1,6 @@
 import { Game } from './game/game.js';
 import { WEAPONS } from './game/weapons.js';
+import { loadTextures } from './render/textures.js';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const game = new Game(canvas);
@@ -7,6 +8,12 @@ const game = new Game(canvas);
 // Exposed for the screenshot / smoke-test tooling and for tinkering in console.
 (window as unknown as { __game: Game }).__game = game;
 (window as unknown as { __weapons: typeof WEAPONS }).__weapons = WEAPONS;
+
+// The house textures load before the first floor plate bakes; if they land
+// late, the current room re-bakes so the surfaces still read as real.
+loadTextures().then(() => {
+  game.rebakeRoom();
+});
 
 game.start();
 

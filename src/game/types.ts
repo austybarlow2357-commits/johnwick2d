@@ -287,6 +287,12 @@ export interface Room {
   /** Where the next door leads — the exit door is themed for it. */
   nextName: string;
   nextBiome: Biome;
+  /** The plan's usable zones — the floor bake dresses them by kind. */
+  zones: { x0: number; y0: number; x1: number; y1: number; kind?: 'great' | 'runner' | 'bath' | 'bed' }[];
+  /** Interior wall gaps (doorways), for baked jambs and thresholds. */
+  gaps: { x: number; y: number; vertical: boolean; width: number }[];
+  /** Rooftops: open sky, no perimeter wall. */
+  outdoor: boolean;
 }
 
 export interface WeaponDef {

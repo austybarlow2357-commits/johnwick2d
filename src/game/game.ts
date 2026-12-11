@@ -7,7 +7,7 @@ import { Input } from '../core/input.js';
 import { Audio } from '../core/audio.js';
 import { DecalLayer } from '../render/decals.js';
 import { glow } from '../render/lighting.js';
-import { drawProp, propShadow, roundRect, themedDoor } from '../render/props.js';
+import { drawProp, propShadow, roundRect, themedDoor, makeFloorCanvas } from '../render/props.js';
 import { drawCorgi, drawCorpse, drawHumanoid, drawShadow } from '../render/characters.js';
 import { ENEMIES, JOHN, BOSS_CYCLE } from '../data/palette.js';
 import { STARTER_WEAPON, WEAPONS, WEAPON_POOL, makeWeapon } from './weapons.js';
@@ -291,6 +291,16 @@ export class Game {
         max: 2.4,
       };
     }
+  }
+
+  /** Re-bakes the current room's floor plate — used when textures land late. */
+  rebakeRoom() {
+    const r = this.room;
+    if (!r) return;
+    r.floorCanvas = makeFloorCanvas(
+      r.biome, r.w, r.h, (this.seed + this.roomIndex) >>> 0,
+      r.doors, r.outdoor, r.zones, r.props, r.gaps,
+    );
   }
 
   start() {

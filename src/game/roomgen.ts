@@ -538,6 +538,9 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
     kills: 0,
     damageTaken: 0,
     floorCanvas: makeFloorCanvas(biome, w, h, (seed + index) >>> 0, doors, outdoor, zones, props, ctx.gaps),
+    zones,
+    gaps: ctx.gaps,
+    outdoor,
     name: outdoor
       ? 'THE ROOFTOP'
       : isBoss

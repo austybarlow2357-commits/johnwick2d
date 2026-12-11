@@ -1,5 +1,6 @@
 import type { Biome, Prop, PropKind } from '../game/types.js';
 import { RNG, clamp } from '../core/math.js';
+import { tex } from './textures.js';
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -20,6 +21,36 @@ export function roundRect(
   ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number,
 ) {
   rr(ctx, x, y, w, h, r);
+}
+
+/**
+ * Stamps a real surface texture over a rect in multiply blend: the scan's
+ * grain darkens and lightens the house's own colour underneath, so the floor
+ * reads as a real material tinted to the biome rather than a grey decal.
+ * A texture that has not loaded leaves the rect untouched and the procedural
+ * pass keeps it.
+ */
+function texRect(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | undefined,
+  x: number, y: number, w: number, h: number,
+  scale: number, alpha: number, _tint: string,
+) {
+  if (!img || !img.width) return;
+  ctx.save();
+  const s = Math.max(48, scale);
+  const pattern = ctx.createPattern(img, 'repeat')!;
+  const m = new DOMMatrix();
+  m.a = s / img.width;
+  m.d = s / img.height;
+  m.e = -((x * 0.731 + y * 0.417) % s);
+  m.f = -((y * 0.613 + x * 0.289) % s);
+  pattern.setTransform(m);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = pattern;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
 }
 
 export function shade(hex: string, amt: number): string {
@@ -302,8 +333,7 @@ export function makeFloorCanvas(
   zones: { x0: number; y0: number; x1: number; y1: number; kind?: 'great' | 'runner' | 'bath' | 'bed' }[] = [],
   bakedProps: Prop[] = [],
   gaps: { x: number; y: number; vertical: boolean; width: number }[] = [],
-): HTMLCanvasElement {
-  const c = document.createElement('canvas');
+): HTMLCanvasElement {  const c = document.createElement('canvas');
   c.width = Math.ceil(w);
   c.height = Math.ceil(h);
   const ctx = c.getContext('2d')!;
@@ -317,18 +347,30 @@ export function makeFloorCanvas(
     return c;
   }
 
-  // Tile grid with per-tile tint variation.
   const tile = biome.id === 'berlin' ? 96 : 128;
   const cols = Math.ceil(w / tile);
   const rows = Math.ceil(h / tile);
+
+  // Real surfaces first: each house's floor is a scanned material tinted to
+  // the biome. Marble for the Continental, dark wood for Osaka, wood and
+  // concrete for Berlin and Paris, fabric for the neon floors.
+  const surface = {
+    continental: { img: tex('marble'), tint: biome.floorA, scale: 300, alpha: 0.9 },
+    osaka: { img: tex('wood2'), tint: biome.floorB, scale: 200, alpha: 1 },
+    berlin: { img: tex('wood'), tint: biome.floorA, scale: 220, alpha: 0.95 },
+    paris: { img: tex('wood2'), tint: biome.floorB, scale: 220, alpha: 0.95 },
+  }[biome.id] ?? { img: tex('marble'), tint: biome.floorA, scale: 300, alpha: 0.85 };
+  texRect(ctx, surface.img, 0, 0, w, h, surface.scale, surface.alpha, surface.tint);
+
+  // Tile grid with per-tile tint variation.
   for (let ty = 0; ty < rows; ty++) {
     for (let tx = 0; tx < cols; tx++) {
       const v = rng.range(-14, 14);
       ctx.fillStyle = (tx + ty) % 2 === 0 ? biome.floorA : biome.floorB;
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = 0.22;
       ctx.fillRect(tx * tile, ty * tile, tile, tile);
       ctx.fillStyle = shade(biome.floorA, v);
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = 0.18;
       ctx.fillRect(tx * tile, ty * tile, tile, tile);
       ctx.globalAlpha = 1;
     }
@@ -395,6 +437,7 @@ export function makeFloorCanvas(
     ctx.fillStyle = shade(biome.floorA, 18);
     ctx.globalAlpha = 0.6;
     ctx.fillRect(bx0, by0, bw, bh);
+    texRect(ctx, tex('marble'), bx0, by0, bw, bh, 130, 0.5, shade(biome.floorA, 24));
     ctx.globalAlpha = 0.5;
     ctx.strokeStyle = biome.grout;
     ctx.lineWidth = 1.4;
@@ -563,8 +606,10 @@ export function makeFloorCanvas(
     ctx.stroke();
     ctx.globalAlpha = 1;
     // body: the wall's own colour, darkened at the edges — the crown line
-    // catches the light, not the whole slab.
+    // catches the light, not the whole slab. Plaster texture over the top.
     box(ctx, p.x, p.y, p.w, p.h, p.height, shade(p.tint, 16), shade(p.tint, -42), 3);
+    const wallTop = p.y - p.h / 2 - p.height;
+    texRect(ctx, tex('plaster'), p.x - p.w / 2, wallTop, p.w, p.height + p.h, 110, 0.3, shade(p.tint, 8));
     // crown light and panel seams
     const ty = p.y - p.h / 2 - p.height;
     ctx.fillStyle = shade(p.tint, 58);
@@ -792,10 +837,12 @@ function drawRug(
   rr(ctx, z.x0, z.y0, w, h, 10);
   ctx.fillStyle = base;
   ctx.fill();
-  // Woven texture: fine diagonal hatching.
+  // Real weave over the field: the carpet scan tinted to the house's carpet.
   ctx.save();
   rr(ctx, z.x0, z.y0, w, h, 10);
   ctx.clip();
+  texRect(ctx, tex('carpet'), z.x0, z.y0, w, h, 170, 0.5, base);
+  // Woven texture: fine diagonal hatching.
   ctx.strokeStyle = shade(base, 14);
   ctx.globalAlpha = 0.25;
   ctx.lineWidth = 1;
