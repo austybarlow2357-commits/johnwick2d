@@ -253,10 +253,17 @@ function drawFloorDoor(
 /**
  * The floor plate. `paint` is the house's own surface treatment — tilework,
  * veining, grain. On a rooftop there is no perimeter wall: the edge is a
- * knee-high ledge, and the sky is the ceiling.
+ * knee-high ledge, and the sky is the ceiling. Every interior wall segment the
+ * layout places is baked into the canvas: a wainscot skirt, a shadow where it
+ * meets the floor, and the floor itself dressed as rugs under the furniture
+ * groups, so rooms read as authored spaces instead of scattered props.
  */
 export function makeFloorCanvas(
-  biome: Biome, w: number, h: number, seed: number, doors: { x: number; y: number }[], outdoor = false,
+  biome: Biome, w: number, h: number, seed: number,
+  doors: { x: number; y: number }[], outdoor = false,
+  zones: { x0: number; y0: number; x1: number; y1: number }[] = [],
+  bakedProps: Prop[] = [],
+  gaps: { x: number; y: number; vertical: boolean; width: number }[] = [],
 ): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = Math.ceil(w);
@@ -339,7 +346,86 @@ export function makeFloorCanvas(
   }
   ctx.globalAlpha = 1;
 
-  // Edge wainscot so the arena bounds read as walls.
+  // Rugs and runners under the furniture groups — every zone gets one, the
+  // main fight space gets two. Rooms read as authored spaces, not tile fields.
+  const rugs: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  zones.forEach((z, i) => {
+    const zw = z.x1 - z.x0;
+    const zh = z.y1 - z.y0;
+    if (zw < 240 || zh < 200) return;
+    const big = i === 0;
+    // A generous inset: the rug anchors the centre of the room, the tiled
+    // border around it keeps the floor reading as floor.
+    const inset = big ? Math.min(240, zw * 0.2, zh * 0.2) : Math.min(110, zw * 0.2, zh * 0.2);
+    if (inset < 60) return;
+    // Cap the rug: a carpet the size of the floor stops reading as one.
+    let rx0 = z.x0 + inset;
+    let ry0 = z.y0 + inset;
+    let rx1 = z.x1 - inset;
+    let ry1 = z.y1 - inset;
+    const maxW = 640;
+    const maxH = 470;
+    if (rx1 - rx0 > maxW) {
+      const cx = (rx0 + rx1) / 2;
+      rx0 = cx - maxW / 2;
+      rx1 = cx + maxW / 2;
+    }
+    if (ry1 - ry0 > maxH) {
+      const cy = (ry0 + ry1) / 2;
+      ry0 = cy - maxH / 2;
+      ry1 = cy + maxH / 2;
+    }
+    rugs.push({ x0: rx0, y0: ry0, x1: rx1, y1: ry1 });
+  });
+  // Furniture groups get a rug of their own — the anchored lounge, the bar's
+  // seating, the dining tables. Anything that stands still gets a rug under it.
+  const anchor = new Map<string, { x: number; y: number; n: number; sx: number; sy: number }>();
+  for (const p of bakedProps) {
+    if (p.kind === 'wall' || p.kind === 'chandelier' || p.kind === 'sign' || p.kind === 'pillar') continue;
+    const key = `${Math.round(p.x / 130)}:${Math.round(p.y / 130)}`;
+    const a = anchor.get(key);
+    if (!a) anchor.set(key, { x: p.x, y: p.y, n: 1, sx: 0, sy: 0 });
+    else {
+      a.x = (a.x * a.n + p.x) / (a.n + 1);
+      a.y = (a.y * a.n + p.y) / (a.n + 1);
+      a.sx = Math.max(a.sx, Math.abs(p.x - a.x));
+      a.sy = Math.max(a.sy, Math.abs(p.y - a.y));
+      a.n++;
+    }
+  }
+  for (const a of anchor.values()) {
+    if (a.n < 2) continue;
+    const rw = clamp(a.sx * 2 + 150, 170, 340);
+    const rh = clamp(a.sy * 2 + 120, 120, 260);
+    rugs.push({
+      x0: clamp(a.x - rw / 2, 44, w - 44),
+      y0: clamp(a.y - rh / 2, 44, h - 44),
+      x1: clamp(a.x + rw / 2, 44, w - 44),
+      y1: clamp(a.y + rh / 2, 44, h - 44),
+    });
+  }
+  for (const rg of rugs) drawRug(ctx, rg, biome);
+
+  // Warm light pools under the hanging fixtures, baked into the floor so the
+  // lit areas read even before the glow pass. Chandeliers only — signs are
+  // neon, not ceiling light.
+  for (const p of bakedProps) {
+    if (p.kind !== 'chandelier') continue;
+    const rad = 210;
+    const g = ctx.createRadialGradient(p.x, p.y, 12, p.x, p.y, rad);
+    g.addColorStop(0, biome.lightColor);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.globalAlpha = 0.13;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Edge wainscot so the arena bounds read as walls — with a baseboard and a
+  // crown line, so the boundary reads as architecture, not a border.
   const band = 34;
   ctx.fillStyle = biome.wall;
   ctx.globalAlpha = 0.9;
@@ -354,12 +440,106 @@ export function makeFloorCanvas(
   ctx.strokeStyle = shade(biome.wall, -40);
   ctx.lineWidth = 6;
   ctx.strokeRect(3, 3, w - 6, h - 6);
+  // Baseboard and crown.
+  ctx.strokeStyle = shade(biome.wall, -30);
+  ctx.lineWidth = 7;
+  ctx.strokeRect(band + 5.5, band + 5.5, w - (band + 5.5) * 2, h - (band + 5.5) * 2);
+  ctx.strokeStyle = shade(biome.wall, 24);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(band + 1.5, band + 1.5, w - (band + 1.5) * 2, h - (band + 1.5) * 2);
 
   // Door thresholds — real doors now, themed to the house.
   for (const d of doors) {
     drawFloorDoor(ctx, d.x, d.y, biome, h);
   }
   ctx.globalAlpha = 1;
+
+  // Interior walls, baked: skirt, shadow, and the wall body. The live pass
+  // skips these, so a wall can never double-draw.
+  for (const p of bakedProps) {
+    if (p.kind !== 'wall' || !p.baked) continue;
+    const horiz = p.w >= p.h;
+    // shadow the wall throws away from the light centre of the room
+    const shx = p.x > w / 2 ? -10 : 10;
+    const shy = p.y > h / 2 ? -8 : 8;
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = '#000';
+    rr(ctx, p.x - p.w / 2 + shx, p.y - p.h / 2 + shy - p.height * 0.35, p.w, p.h + p.height * 0.4, 4);
+    ctx.fill();
+    ctx.restore();
+    // the skirt where wall meets floor
+    ctx.strokeStyle = shade(p.tint, -34);
+    ctx.lineWidth = 6;
+    ctx.globalAlpha = 0.75;
+    rr(ctx, p.x - p.w / 2 - 3, p.y - p.h / 2 - 3, p.w + 6, p.h + 6, 5);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    // body
+    box(ctx, p.x, p.y, p.w, p.h, p.height, shade(p.tint, 34), shade(p.tint, -38), 3);
+    // crown light and panel seams
+    const ty = p.y - p.h / 2 - p.height;
+    ctx.fillStyle = shade(p.tint, 58);
+    ctx.globalAlpha = 0.55;
+    if (horiz) ctx.fillRect(p.x - p.w / 2 + 3, ty + 2.5, p.w - 6, 5);
+    else ctx.fillRect(p.x - p.w / 2 + 2.5, ty + 3, 5, p.h - 6);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = shade(p.tint, -52);
+    ctx.globalAlpha = 0.4;
+    ctx.lineWidth = 2;
+    const seam = 96;
+    if (horiz) {
+      for (let px = p.x - p.w / 2 + seam; px < p.x + p.w / 2 - 20; px += seam) {
+        ctx.beginPath();
+        ctx.moveTo(px, ty + 6);
+        ctx.lineTo(px, ty + p.h - 4);
+        ctx.stroke();
+      }
+    } else {
+      for (let py = ty + seam; py < ty + p.h - 20; py += seam) {
+        ctx.beginPath();
+        ctx.moveTo(p.x - p.w / 2 + 5, py);
+        ctx.lineTo(p.x + p.w / 2 - 5, py);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    // end posts
+    ctx.fillStyle = shade(p.tint, -58);
+    if (horiz) {
+      ctx.fillRect(p.x - p.w / 2 - 3, p.y - p.h / 2 - p.height + 2, 8, p.h + p.height - 2);
+      ctx.fillRect(p.x + p.w / 2 - 5, p.y - p.h / 2 - p.height + 2, 8, p.h + p.height - 2);
+    } else {
+      ctx.fillRect(p.x - p.w / 2, p.y - p.h / 2 - p.height + 2, p.w, 8);
+      ctx.fillRect(p.x - p.w / 2, p.y + p.h / 2 - 10, p.w, 10);
+    }
+  }
+
+  // Doorway jambs and thresholds where the interior walls leave a gap — a
+  // doorway with a frame reads as a door, a doorway without one reads as a hole.
+  for (const g of gaps) {
+    const half = g.width / 2;
+    // threshold strip across the gap
+    ctx.save();
+    ctx.globalAlpha = 0.4;
+    ctx.fillStyle = biome.accent;
+    if (g.vertical) ctx.fillRect(g.x - 5, g.y - half + 6, 10, g.width - 12);
+    else ctx.fillRect(g.x - half + 6, g.y - 5, g.width - 12, 10);
+    ctx.restore();
+    // jambs at both ends
+    ctx.fillStyle = shade(biome.wall, -44);
+    if (g.vertical) {
+      rr(ctx, g.x - 19, g.y - half - 14, 38, 20, 3);
+      ctx.fill();
+      rr(ctx, g.x - 19, g.y + half - 6, 38, 20, 3);
+      ctx.fill();
+    } else {
+      rr(ctx, g.x - half - 14, g.y - 19, 20, 38, 3);
+      ctx.fill();
+      rr(ctx, g.x + half - 6, g.y - 19, 20, 38, 3);
+      ctx.fill();
+    }
+  }
 
   // Corner darkening.
   const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
@@ -369,6 +549,100 @@ export function makeFloorCanvas(
   ctx.fillRect(0, 0, w, h);
 
   return c;
+}
+
+/**
+ * An area rug with a border and a woven field — the one thing that turns a
+ * floor of tiles into a room. Pattern follows the house: an Oriental-style
+ * border in the Continental, tatami edging in Osaka, painted bands in Paris.
+ */
+function drawRug(
+  ctx: CanvasRenderingContext2D,
+  z: { x0: number; y0: number; x1: number; y1: number },
+  biome: Biome,
+) {
+  const w = z.x1 - z.x0;
+  const h = z.y1 - z.y0;
+  if (w < 60 || h < 60) return;
+  // Each house weaves its own carpet: burgundy in the Continental, dark
+  // indigo in Osaka, mill grey in Berlin, slate blue in Paris.
+  const base =
+    biome.id === 'osaka' ? '#2c2338'
+    : biome.id === 'berlin' ? '#5c574e'
+    : biome.id === 'paris' ? '#46536b'
+    : '#7d4636';
+  const border = biome.accent;
+  ctx.save();
+  // Fringe at the short ends.
+  ctx.strokeStyle = shade(base, 34);
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 1.4;
+  for (let x = z.x0 + 6; x < z.x1 - 6; x += 10) {
+    ctx.beginPath();
+    ctx.moveTo(x, z.y0 - 5); ctx.lineTo(x, z.y0 + 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x, z.y1 - 2); ctx.lineTo(x, z.y1 + 5); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // Field.
+  rr(ctx, z.x0, z.y0, w, h, 10);
+  ctx.fillStyle = base;
+  ctx.fill();
+  // Woven texture: fine diagonal hatching.
+  ctx.save();
+  rr(ctx, z.x0, z.y0, w, h, 10);
+  ctx.clip();
+  ctx.strokeStyle = shade(base, 14);
+  ctx.globalAlpha = 0.25;
+  ctx.lineWidth = 1;
+  for (let i = -h; i < w; i += 7) {
+    ctx.beginPath();
+    ctx.moveTo(z.x0 + i, z.y1);
+    ctx.lineTo(z.x0 + i + h, z.y0);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  // Border bands.
+  ctx.strokeStyle = border;
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 3;
+  rr(ctx, z.x0 + 10, z.y0 + 10, w - 20, h - 20, 7);
+  ctx.stroke();
+  ctx.strokeStyle = shade(border, -24);
+  ctx.globalAlpha = 0.4;
+  ctx.lineWidth = 1.6;
+  rr(ctx, z.x0 + 17, z.y0 + 17, w - 34, h - 34, 5);
+  ctx.stroke();
+  // Medallion or a row of diamonds in the middle.
+  ctx.globalAlpha = 0.42;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 2.4;
+  const cx = (z.x0 + z.x1) / 2;
+  const cy = (z.y0 + z.y1) / 2;
+  if (w > h * 1.3) {
+    const n = 3;
+    const s = Math.min(46, w / (n * 3.2));
+    for (let i = 0; i < n; i++) {
+      const x = cx + (i - (n - 1) / 2) * s * 2.6;
+      ctx.beginPath();
+      ctx.moveTo(x, cy - s);
+      ctx.lineTo(x + s, cy);
+      ctx.lineTo(x, cy + s);
+      ctx.lineTo(x - s, cy);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  } else {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.22, h * 0.3, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.13, h * 0.18, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------
@@ -447,8 +721,13 @@ function drawRooftopSurface(
   ctx.fillRect(0, 0, w, h);
 }
 
-export function propShadow(ctx: CanvasRenderingContext2D, p: Prop) {
+export function propShadow(ctx: CanvasRenderingContext2D, p: Prop, biome?: Biome) {
   if (p.dead && (p.kind === 'chandelier' || p.kind === 'plant' || p.kind === 'sign')) return;
+  if (p.kind === 'wall' && biome) {
+    // Interior walls bake their shadow into the floor; drawing one here would
+    // stack a second, darker copy on top.
+    return;
+  }
   const w = p.kind === 'chandelier' ? p.w * 1.4 : p.w;
   const h = p.kind === 'chandelier' ? p.h * 1.4 : p.h;
   const a = p.kind === 'railing' ? 0.16 : p.kind === 'chandelier' ? 0.15 : 0.3;
@@ -724,47 +1003,11 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
       break;
     }
     case 'wall': {
-      const H = p.height;
-      const horiz = w >= h;
-      // The wall body, then a coping light along the top and a shadowed skirt
-      // where it meets the floor, so interior walls read as architecture.
-      box(ctx, x, y, w, h, H, shade(p.tint, 34), shade(p.tint, -38), 3);
-      const ty = y - h / 2 - H;
-      ctx.fillStyle = shade(p.tint, 58);
-      ctx.globalAlpha = 0.55;
-      if (horiz) ctx.fillRect(x - w / 2 + 3, ty + 2.5, w - 6, 5);
-      else ctx.fillRect(x - w / 2 + 2.5, ty + 3, 5, h - 6);
-      ctx.globalAlpha = 1;
-      // panel seams
-      ctx.strokeStyle = shade(p.tint, -52);
-      ctx.globalAlpha = 0.4;
-      ctx.lineWidth = 2;
-      const seam = 96;
-      if (horiz) {
-        for (let px = x - w / 2 + seam; px < x + w / 2 - 20; px += seam) {
-          ctx.beginPath();
-          ctx.moveTo(px, ty + 6);
-          ctx.lineTo(px, ty + h - 4);
-          ctx.stroke();
-        }
-      } else {
-        for (let py = ty + seam; py < ty + h - 20; py += seam) {
-          ctx.beginPath();
-          ctx.moveTo(x - w / 2 + 5, py);
-          ctx.lineTo(x + w / 2 - 5, py);
-          ctx.stroke();
-        }
-      }
-      ctx.globalAlpha = 1;
-      // end posts, so a wall run has finished ends
-      ctx.fillStyle = shade(p.tint, -58);
-      if (horiz) {
-        ctx.fillRect(x - w / 2 - 3, y - h / 2 - H + 2, 8, h + H - 2);
-        ctx.fillRect(x + w / 2 - 5, y - h / 2 - H + 2, 8, h + H - 2);
-      } else {
-        ctx.fillRect(x - w / 2, y - h / 2 - H + 2, w, 8);
-        ctx.fillRect(x - w / 2, y + h / 2 - 10, w, 10);
-      }
+      // Interior walls are baked into the floor canvas with their skirt and
+      // shadow. Only the fallen ones (destructible interior partitions) are
+      // drawn live — otherwise a dead wall would leave its slab as rubble.
+      if (!p.dead) break;
+      box(ctx, x, y, w, h, p.height, shade(p.tint, 34), shade(p.tint, -38), 3);
       break;
     }
     case 'desk': {

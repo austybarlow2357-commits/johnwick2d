@@ -2269,7 +2269,13 @@ export class Game {
     const sy = clamp(view.y, 0, r.h - 1);
     const sw = clamp(view.w + 2, 1, r.w - sx);
     const sh = clamp(view.h + 2, 1, r.h - sy);
-    if (r.floorCanvas) ctx.drawImage(r.floorCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+    // The baked floor plate, or a plain field until the bake lands.
+    if (r.floorCanvas) {
+      ctx.drawImage(r.floorCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+    } else {
+      ctx.fillStyle = r.biome.floorA;
+      ctx.fillRect(sx, sy, sw, sh);
+    }
     if (this.decals && this.decals.painted) ctx.drawImage(this.decals.canvas, sx, sy, sw, sh, sx, sy, sw, sh);
 
     this.drawSpawnTelegraphs(ctx);
@@ -2280,10 +2286,13 @@ export class Game {
     const time = performance.now() / 1000;
 
     for (const p of r.props) {
+      // Baked walls live in the floor canvas; drawing them live would stack a
+      // second copy over the y-sort. Rubble (dead) is still drawn.
+      if (p.kind === 'wall' && p.baked && !p.dead) continue;
       items.push({
         y: p.y + p.h / 2,
         draw: () => {
-          propShadow(ctx, p);
+          propShadow(ctx, p, r.biome);
           drawProp(ctx, p, r.biome, time);
           if (p.kind === 'chandelier' && !p.dead) {
             this.glows.push({ x: p.x, y: p.y - p.height, r: 240, color: r.biome.lightColor, a: 0.5 });
@@ -2427,6 +2436,8 @@ export class Game {
       const hit = rayHitProp(p.x, p.y, Math.cos(a), Math.sin(a), d, this.room.props, (pr) => pr.solid);
       if (!hit || seen.has(hit.prop)) continue;
       seen.add(hit.prop);
+      // Baked walls are floor art; a silhouette copy would stack over them.
+      if (hit.prop.kind === 'wall' && hit.prop.baked && !hit.prop.dead) continue;
       ctx.save();
       ctx.globalAlpha = t === targets[0] ? 0.55 : 0.4;
       drawProp(ctx, hit.prop, this.room.biome, time);

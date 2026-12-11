@@ -53,6 +53,8 @@ export interface Prop {
   /** Chandeliers sway; signs flicker. */
   phase: number;
   tint: string;
+  /** Architecture baked into the floor canvas instead of drawn live. */
+  baked?: boolean;
 }
 
 export type EnemyKind = 'rusher' | 'flanker' | 'gunner' | 'shotgunner' | 'shield' | 'sniper' | 'brute' | 'boss' | 'kane' | 'winston' | 'ronin';

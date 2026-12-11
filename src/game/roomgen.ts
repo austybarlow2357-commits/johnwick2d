@@ -28,6 +28,10 @@ interface LayoutCtx {
   biome: Biome;
   /** Rooftops: no perimeter, an open sky. The furniture packs still fill them. */
   outdoor: boolean;
+  /** The usable zones the structure cut out — rugs and dressing follow them. */
+  zones: Zone[];
+  /** Doorway gaps the walls leave, for baked jambs and thresholds. */
+  gaps: { x: number; y: number; vertical: boolean; width: number }[];
 }
 
 function add(
@@ -41,10 +45,13 @@ function add(
   });
   if (!opts.force && !overlapsAny(p, ctx.props, kind === 'railing' ? 10 : 30)) {
     ctx.props.push(p);
-    return true;
+    return p;
   }
-  if (opts.force) ctx.props.push(p);
-  return false;
+  if (opts.force) {
+    ctx.props.push(p);
+    return p;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -63,9 +70,11 @@ type Structure = 'chambers' | 'corridor' | 'split' | 'cross' | 'open';
 /** An interior wall segment, centred like every other prop. Architecture. */
 function wall(c: LayoutCtx, cx: number, cy: number, len: number, vertical: boolean) {
   const t = 30;
-  add(c, 'wall', cx, cy, vertical ? t : len, vertical ? len : t, 86, {
+  const p = add(c, 'wall', cx, cy, vertical ? t : len, vertical ? len : t, 86, {
     solid: true, destructible: false, force: true,
   });
+  // Every wall is architecture: the floor canvas bakes its skirt and shadow.
+  if (p) p.baked = true;
 }
 
 /** A wall run between two coordinates, with an optional doorway gap in it. */
@@ -86,6 +95,12 @@ function wallRun(
   const g1 = gap.at + gap.width / 2;
   if (g0 - a > 70) wall(c, (a + g0) / 2, fixed, g0 - a, vertical);
   if (b - g1 > 70) wall(c, (g1 + b) / 2, fixed, b - g1, vertical);
+  c.gaps.push({
+    x: vertical ? fixed : gap.at,
+    y: vertical ? gap.at : fixed,
+    vertical,
+    width: gap.width,
+  });
 }
 
 /**
@@ -521,10 +536,13 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
   }
 
   const props: Prop[] = [];
-  const ctx: LayoutCtx = { rng, w, h, props, id: 1, biome, outdoor };
+  const ctx: LayoutCtx = { rng, w, h, props, id: 1, biome, outdoor, zones: [], gaps: [] };
   const zones = buildStructure(ctx, structure);
+  ctx.zones = zones;
   const packs = PACKS[biome.id] ?? PACKS.continental;
-  const pack = isBoss ? bossPack : packs[rng.int(0, packs.length - 1)];
+  // The furniture answers to the room's name, not to a coin flip — every
+  // third room of a house gets the matching pack, like an authored plan.
+  const pack = isBoss ? bossPack : packs[index % packs.length];
   pack(ctx, zones);
 
   // Keep the player's start clear.
@@ -588,7 +606,7 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
     time: 0,
     kills: 0,
     damageTaken: 0,
-    floorCanvas: makeFloorCanvas(biome, w, h, (seed + index) >>> 0, doors, outdoor),
+    floorCanvas: makeFloorCanvas(biome, w, h, (seed + index) >>> 0, doors, outdoor, zones, props, ctx.gaps),
     name: isBoss ? `FLOOR ${floor} — ${bossForRoom(index).name}` : names[index % names.length],
     nextName,
     nextBiome,
