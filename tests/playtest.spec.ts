@@ -864,3 +864,50 @@ test('leaving through the door fades to black and into the next room', async ({ 
   await page.screenshot({ path: 'shots/pw-roomfade.png' });
   await page.evaluate(() => clearInterval((window as any).__pin));
 });
+
+test('the tonic multiplies damage for its duration', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.player.aim = 0;
+    g.player.meleeAngle = 0;
+    g.player.katana = true; // the blade, not the whip
+
+    // An immortal witness: a swing must always land, and always hurt.
+    const witness = (tonic: number) => {
+      g.tonicT = tonic;
+      g.spawnEnemy('brute', g.player.x + 60, g.player.y);
+      const e = g.enemies[g.enemies.length - 1];
+      e.x = g.player.x + 24;
+      e.y = g.player.y;
+      e.hp = 1e6;
+      const before = e.hp;
+      g.doMeleeHit();
+      const dealt = before - e.hp;
+      e.alive = false; // retire the witness; the room moves on
+      return dealt;
+    };
+
+    const plain = witness(0);
+    const boosted = witness(8);
+
+    // Drinking tops it up but never past sixteen seconds.
+    g.tonicT = 12;
+    g.collect({ kind: 'tonic', x: g.player.x, y: g.player.y, vx: 0, vy: 0, t: 0, value: 1 });
+    const capped = g.tonicT;
+
+    // Hold the aura on the clock: the HUD shows THE TONIC and a countdown.
+    g.tonicT = 8;
+    g.__hold = setInterval(() => { g.tonicT = 7.5; }, 32);
+    return { plain, boosted, capped };
+  });
+  expect(res.plain).toBeCloseTo(105, 0);
+  expect(res.boosted).toBeCloseTo(157.5, 0);
+  expect(res.capped).toBe(16);
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: 'shots/pw-tonic.png' });
+});

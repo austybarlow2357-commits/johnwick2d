@@ -163,6 +163,8 @@ export class Game {
   streak: { title: string; t: number; max: number } | null = null;
   private streakN = 0;
   private streakT = 0;
+  /** THE TONIC: seconds of ×1.5 damage left on the clock. */
+  tonicT = 0;
   gameOverT = 0;
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
@@ -297,6 +299,7 @@ export class Game {
     this.streak = null;
     this.streakN = 0;
     this.streakT = 0;
+    this.tonicT = 0;
     this.gameOverT = 0;
     this.newRoom(quiet);
     if (!quiet) this.state = 'playing';
@@ -666,6 +669,7 @@ export class Game {
       this.roomIndex++;
       this.newRoom();
     }
+    if (this.tonicT > 0) this.tonicT = Math.max(0, this.tonicT - dt);
 
     // Hit stop: everything freezes for a few frames. This is most of the juice.
     if (this.hitStop > 0) {
@@ -1067,7 +1071,7 @@ export class Game {
       e.stun = Math.max(e.stun, 0.75);
       e.knockX += Math.cos(a) * 420;
       e.knockY += Math.sin(a) * 420;
-      this.damageEnemy(e, dmgK, a, true, katana);
+      this.damageEnemy(e, dmgK * (this.tonicT > 0 ? 1.5 : 1), a, true, katana);
       this.fx.sparks(e.x, e.y, a, katana ? 12 : 8, katana ? '#dfe8f6' : '#fff2c8', 1.1);
     }
     // Whipping a prop breaks it.
@@ -1899,6 +1903,8 @@ export class Game {
     // end-of-room dump, the floor is stocked kill by kill.
     if (Math.random() < (e.isBoss ? 1 : 0.4)) this.dropPickup(e.x, e.y, 'ammo');
     if (Math.random() < (e.isBoss ? 1 : 0.09)) this.dropPickup(e.x, e.y, 'health');
+    // The Continental's little bottle: rare on the floor, guaranteed on a boss.
+    if (Math.random() < (e.isBoss ? 1 : 0.05)) this.dropPickup(e.x, e.y, 'tonic');
     if (e.kind === 'ronin') {
       // The blade is his whole business. It goes down with him, and it goes.
       this.dropPickup(e.x, e.y, 'katana');
@@ -2011,6 +2017,13 @@ export class Game {
       case 'health':
         p.hp = Math.min(p.maxHp, p.hp + k.value);
         this.fx.text(p.x, p.y - 34, '+SUIT', '#ff8f8f', 15);
+        this.audio.coin();
+        break;
+      case 'tonic':
+        // Eight seconds of heavy hands. Stacking tops it up, never past 16.
+        this.tonicT = Math.min(this.tonicT + 8, 16);
+        this.fx.text(p.x, p.y - 40, 'THE TONIC', '#f2d98a', 17);
+        this.fx.text(p.x, p.y - 62, '×1.5 DAMAGE', '#e8b54a', 12);
         this.audio.coin();
         break;
       case 'katana': {
@@ -2202,7 +2215,7 @@ export class Game {
           if (segCircle(px, py, b.x, b.y, e.x, e.y, e.r + b.r)) {
             const a = Math.atan2(dy, dx);
             b.hitIds.push(e.id);
-            this.damageEnemy(e, b.dmg, a);
+            this.damageEnemy(e, b.dmg * (this.tonicT > 0 ? 1.5 : 1), a);
             this.decals?.hole(e.x - Math.cos(a) * e.r * 0.6, e.y - Math.sin(a) * e.r * 0.6, 2);
             if (b.pierce > 0) b.pierce--;
             else dead = true;
@@ -2492,6 +2505,17 @@ export class Game {
           ctx.stroke();
           ctx.restore();
         }
+        if (this.tonicT > 0 && p.alive) {
+          // The tonic's gold aura: a slow breath of light around the hands.
+          ctx.save();
+          ctx.globalAlpha = 0.3 + Math.sin(time * 8) * 0.12;
+          ctx.strokeStyle = '#f2d98a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r * 1.9, 0, TAU);
+          ctx.stroke();
+          ctx.restore();
+        }
       },
     });
 
@@ -2691,7 +2715,7 @@ export class Game {
 
   private drawPickup(ctx: CanvasRenderingContext2D, k: Pickup, time: number) {
     const bob = Math.sin(time * 4 + k.x) * 2;
-    const find = k.kind === 'weapon' || k.kind === 'mod' || k.kind === 'gear' || k.kind === 'katana';
+    const find = k.kind === 'weapon' || k.kind === 'mod' || k.kind === 'gear' || k.kind === 'katana' || k.kind === 'tonic';
     ctx.save();
     ctx.translate(k.x, k.y + bob);
     drawShadow(ctx, 0, 4, find ? 11 : 7, 0.25);
@@ -2724,6 +2748,18 @@ export class Game {
       ctx.fillStyle = '#8d1f24';
       ctx.fillRect(-1.6, -5, 3.2, 10);
       ctx.fillRect(-5, -1.6, 10, 3.2);
+    } else if (k.kind === 'tonic') {
+      // The Continental's little bottle: amber, corked, and worth having.
+      ctx.fillStyle = '#241d14';
+      roundRect(ctx, -4.5, -2, 9, 11, 2.5);
+      ctx.fill();
+      ctx.fillStyle = '#e8a33d';
+      roundRect(ctx, -3.2, 0.5, 6.4, 7, 2);
+      ctx.fill();
+      ctx.fillStyle = '#241d14';
+      ctx.fillRect(-2, -6, 4, 4.5);
+      ctx.fillStyle = '#f2d98a';
+      ctx.fillRect(-2.8, -8, 5.6, 2.4);
     } else if (k.kind === 'weapon') {
       // A gun on the floor: slide, grip, and a magazine if it has one fitted.
       const def = WEAPONS[k.weaponId ?? ''];
@@ -3469,6 +3505,11 @@ export class Game {
     // --- bottom centre: weapon ---
     const wx = this.vw / 2 + (narrow ? 60 : 0);
     const wy = this.vh - 52;
+    if (this.tonicT > 0) {
+      this.text(ctx, `THE TONIC  ×1.5  ${Math.ceil(this.tonicT)}s`, wx, wy - 46, {
+        size: 11, color: '#f2d98a', align: 'center', spacing: '2px',
+      });
+    }
     this.text(ctx, ws.def.name, wx, wy - 30, { size: 14, color: '#e8e6df', align: 'center', spacing: '3px' });
     // What has been fitted to it.
     if (ws.mods.length) {
