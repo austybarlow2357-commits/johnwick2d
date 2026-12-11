@@ -352,12 +352,14 @@ export function makeFloorCanvas(
   zones.forEach((z, i) => {
     const zw = z.x1 - z.x0;
     const zh = z.y1 - z.y0;
-    if (zw < 240 || zh < 200) return;
+    if (zw < 240) return;
     const big = i === 0;
-    // A generous inset: the rug anchors the centre of the room, the tiled
-    // border around it keeps the floor reading as floor.
-    const inset = big ? Math.min(240, zw * 0.2, zh * 0.2) : Math.min(110, zw * 0.2, zh * 0.2);
-    if (inset < 60) return;
+    // Shallow bands (corridor mid-runs) get a runner under the row instead
+    // of a medallion carpet; deep zones get the full rug.
+    const inset = zh < 240
+      ? 26
+      : big ? Math.min(240, zw * 0.2, zh * 0.2) : Math.min(110, zw * 0.2, zh * 0.2);
+    if (inset < 24) return;
     // Cap the rug: a carpet the size of the floor stops reading as one.
     let rx0 = z.x0 + inset;
     let ry0 = z.y0 + inset;
@@ -1047,13 +1049,42 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
     }
     case 'statue': {
       const H = p.height;
-      box(ctx, x, y, w, h, H * 0.55, shade(p.tint, 24), shade(p.tint, -34), 4);
-      ctx.fillStyle = shade(p.tint, 40);
+      // two-step plinth
+      box(ctx, x, y, w * 1.25, h * 1.25, 10, shade(p.tint, 18), shade(p.tint, -40), 3);
+      const py = y - h * 0.62 - 10;
+      box(ctx, x, py, w * 0.9, h * 0.9, 8, shade(p.tint, 26), shade(p.tint, -46), 3);
+      const base = py - h * 0.45 - 8;
+      // robed body: a tapering drape, not an egg
+      ctx.fillStyle = shade(p.tint, 34);
       ctx.beginPath();
-      ctx.ellipse(x, y - h / 2 - H * 0.55 - 16, w * 0.22, h * 0.3, 0, 0, Math.PI * 2);
+      ctx.moveTo(x - w * 0.3, base);
+      ctx.quadraticCurveTo(x - w * 0.26, base - H * 0.5, x - w * 0.12, base - H * 0.62);
+      ctx.lineTo(x + w * 0.12, base - H * 0.62);
+      ctx.quadraticCurveTo(x + w * 0.26, base - H * 0.5, x + w * 0.3, base);
+      ctx.closePath();
+      ctx.fill();
+      // drape folds
+      ctx.strokeStyle = shade(p.tint, -8);
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1.2;
+      for (const fx of [-0.12, 0.02, 0.16]) {
+        ctx.beginPath();
+        ctx.moveTo(x + w * fx, base - 2);
+        ctx.quadraticCurveTo(x + w * fx * 0.6, base - H * 0.3, x + w * fx * 0.4, base - H * 0.55);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      // shoulders and head
+      ctx.fillStyle = shade(p.tint, 44);
+      ctx.beginPath();
+      ctx.ellipse(x, base - H * 0.62, w * 0.17, h * 0.1, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(x, y - h / 2 - H * 0.55 - 34, w * 0.15, 0, Math.PI * 2);
+      ctx.arc(x, base - H * 0.62 - h * 0.16, w * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.beginPath();
+      ctx.arc(x - w * 0.05, base - H * 0.62 - h * 0.19, w * 0.05, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
