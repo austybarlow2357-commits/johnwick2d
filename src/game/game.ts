@@ -238,7 +238,6 @@ export class Game {
     const seedParam = params.get('seed');
     this.seed = seedParam ? hashString(seedParam) : (Math.floor(Math.random() * 1e9) >>> 0);
     this.seedText = seedParam ?? formatSeed(this.seed);
-    this.best = Number(localStorage.getItem('baba-yaga-best') ?? 0) || 0;
     this.careerRuns = Number(localStorage.getItem('baba-yaga-runs') ?? 0) || 0;
     this.careerKills = Number(localStorage.getItem('baba-yaga-kills') ?? 0) || 0;
     this.careerDeepest = Number(localStorage.getItem('baba-yaga-deepest') ?? 0) || 0;
@@ -252,6 +251,8 @@ export class Game {
     } catch { /* same */ }
     const savedDiff = Number(localStorage.getItem('baba-yaga-diff') ?? NaN);
     if (Number.isInteger(savedDiff) && savedDiff >= 0 && savedDiff < DIFFS.length) this.diffIndex = savedDiff;
+    // The record is kept per difficulty: the multiplier must not muddy it.
+    this.best = this.loadBest(this.diffIndex);
     const savedVol = Number(localStorage.getItem('baba-yaga-vol') ?? NaN);
     if (Number.isFinite(savedVol)) {
       this.volume = clamp(savedVol, 0, 1);
@@ -2583,7 +2584,7 @@ export class Game {
         if (this.score > this.best) {
           this.best = this.score;
           this.newBest = true;
-          localStorage.setItem('baba-yaga-best', String(this.best));
+          localStorage.setItem(`baba-yaga-best-${this.diffIndex}`, String(this.best));
         }
         this.careerRuns += 1;
         this.careerKills += this.kills;
@@ -4091,6 +4092,16 @@ export class Game {
 
   private saveDiff() {
     localStorage.setItem('baba-yaga-diff', String(this.diffIndex));
+    // Each difficulty keeps its own book; the title shows that book.
+    this.best = this.loadBest(this.diffIndex);
+  }
+
+  /** The record for one difficulty, or the old shared one until it writes its own. */
+  private loadBest(i: number) {
+    const v = Number(localStorage.getItem(`baba-yaga-best-${i}`) ?? NaN);
+    if (Number.isFinite(v)) return v;
+    const old = Number(localStorage.getItem('baba-yaga-best') ?? NaN);
+    return Number.isFinite(old) ? old : 0;
   }
 
   /** Is the pointer over the volume slider? Returns 0..1 when dragging. */

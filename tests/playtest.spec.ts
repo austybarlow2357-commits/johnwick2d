@@ -1162,3 +1162,47 @@ test('the game-over screen leads home, by key and by tap', async ({ browser }) =
     .toBe('title');
   await ctx.close();
 });
+
+test('the record is kept per difficulty', async ({ page }) => {
+  await page.addInitScript(() => {
+    // An old install with the one shared record.
+    localStorage.setItem('baba-yaga-best', '777');
+    localStorage.setItem('baba-yaga-diff', '1');
+  });
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const legacy = await page.evaluate(() => (window as any).__game.best);
+  expect(legacy, 'the old shared record is handed over').toBe(777);
+
+  // Beat it on baba-yaga: its own book now holds nine hundred.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.score = 900;
+    g.markers = 0;
+    g.player.hp = 1;
+    g.player.iFrames = 0;
+    g.player.dashT = 0;
+    g.hurtPlayer(5, 0);
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 5000 })
+    .toBe('gameover');
+  expect(await page.evaluate(() => localStorage.getItem('baba-yaga-best-1'))).toBe('900');
+
+  // Every difficulty reads its own book.
+  const books = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.diffIndex = 0;
+    g.saveDiff();
+    const pro = g.best;
+    g.diffIndex = 1;
+    g.saveDiff();
+    return { pro, baba: g.best };
+  });
+  expect(books.pro, 'professional inherits the old record until it writes its own').toBe(777);
+  expect(books.baba, 'and baba-yaga keeps its nine hundred').toBe(900);
+});
