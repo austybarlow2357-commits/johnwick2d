@@ -1,4 +1,24 @@
 mergeInto(LibraryManager.library, {
+  /** Touch layer in: the page writes these globals; C# polls them per frame. */
+  touchMoveX: function () {
+    return window.__tmx || 0;
+  },
+  touchMoveY: function () {
+    return window.__tmy || 0;
+  },
+  /** One-shot button flags: read clears, so a press is never double-counted. */
+  touchFlag: function (namePtr) {
+    var n = UTF8ToString(namePtr);
+    var v = !!window['__tf_' + n];
+    window['__tf_' + n] = false;
+    return v ? 1 : 0;
+  },
+
+  /** Whether the page is touch-driven. */
+  touchIsTouch: function () {
+    return ('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0) ? 1 : 0;
+  },
+
   /** Game state out: JSON in, page global. */
   jobPublish: function (jsonPtr) {
     var s = UTF8ToString(jsonPtr);

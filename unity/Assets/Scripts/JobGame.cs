@@ -96,7 +96,9 @@ public class JobGame : MonoBehaviour
   {
     float dt = Mathf.Min(Time.deltaTime, 0.05f);
     locked = Screen.lockCursor;
-    if (!locked && Input.GetMouseButtonDown(0)) Screen.lockCursor = true;
+    // On a touch device the stick IS the mouse: pointer lock would eat the
+    // touch stream, so the game runs unlocked and the FIRE button shoots.
+    if (!locked && !TouchInput.IsTouch && Input.GetMouseButtonDown(0)) Screen.lockCursor = true;
 
     hud.Flash(player != null ? player.hurtT / 0.35f * 0.4f : 0);
     hud.ShowResume(phase == "play" && !locked);
@@ -123,13 +125,13 @@ public class JobGame : MonoBehaviour
     {
       // Each subsystem guarded: one bad frame logs once and the loop lives,
       // instead of an exception killing the whole update and freezing the game.
-      Tick("player", () => player.Update0(dt, locked));
+      Tick("player", () => player.Update0(dt, locked || TouchInput.IsTouch));
       Tick("rifle", () => rifle.Update0(dt));
       Tick("daisy", () => daisy.Update0(dt));
       for (int i = hosts.Count - 1; i >= 0; i--) { int k = i; Tick("host" + k, () => hosts[k].Update0(dt)); if (hosts[k].Gone) hosts.RemoveAt(k); }
 
-      if (Input.GetMouseButtonDown(0) && locked) rifle.TryFire();
-      if (Input.GetKeyDown(KeyCode.R)) rifle.Reload();
+      if ((Input.GetMouseButtonDown(0) || TouchInput.Flag("fire")) && (locked || TouchInput.IsTouch)) rifle.TryFire();
+      if (Input.GetKeyDown(KeyCode.R) || TouchInput.Flag("reload")) rifle.Reload();
 
       if (spawnQueue.Count > 0)
       {
@@ -162,7 +164,7 @@ public class JobGame : MonoBehaviour
       if (Input.GetKeyDown(KeyCode.R)) ReloadPage();
     }
 
-    if (Input.GetKeyDown(KeyCode.Q) && !locked) Back();
+    if ((Input.GetKeyDown(KeyCode.Q) || TouchInput.Flag("swap")) && !locked) Back();
 
     hud.SetHp(Mathf.Max(0, player.hp));
     hud.SetMag(rifle.mag, rifle.reloadT > 0);

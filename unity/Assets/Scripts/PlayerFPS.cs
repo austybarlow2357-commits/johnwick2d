@@ -21,6 +21,11 @@ public class PlayerFPS : MonoBehaviour
 
   public void Update0(float dt, bool active)
   {
+    // On a touch device the stick's horizontal axis turns the head: there
+    // is no mouse to look with, and pointer lock eats the touch stream.
+    if (active && TouchInput.IsTouch && Mathf.Abs(TouchInput.MoveX) > 0.2f)
+      yaw += TouchInput.MoveX * 140f * dt;
+
     if (active)
     {
       yaw += Input.mousePositionDelta.x * 0.11f;
@@ -32,6 +37,11 @@ public class PlayerFPS : MonoBehaviour
     {
       float f = (Input.GetKey(KeyCode.W) ? 1 : 0) - (Input.GetKey(KeyCode.S) ? 1 : 0);
       float s = (Input.GetKey(KeyCode.D) ? 1 : 0) - (Input.GetKey(KeyCode.A) ? 1 : 0);
+      // The page's virtual stick overrides the keyboard when it is held.
+      if (Mathf.Abs(TouchInput.MoveY) > 0.15f || Mathf.Abs(TouchInput.MoveX) > 0.15f) {
+        f = -TouchInput.MoveY;
+        s = TouchInput.MoveX;
+      }
       if (f != 0 || s != 0)
       {
         Vector2 wish = new Vector2(s, f).normalized;
@@ -39,7 +49,7 @@ public class PlayerFPS : MonoBehaviour
         // forward = (sin, cos), right = (cos, -sin) in (x, z)
         dir = new Vector2(wish.y * sy + wish.x * cy, wish.y * cy - wish.x * sy);
       }
-      if (Input.GetKeyDown(KeyCode.LeftShift) && dashCd <= 0 && dir.sqrMagnitude > 0.01f)
+      if ((Input.GetKeyDown(KeyCode.LeftShift) || TouchInput.Flag("dash")) && dashCd <= 0 && dir.sqrMagnitude > 0.01f)
       {
         dashT = 0.16f;
         dashCd = 1.15f;

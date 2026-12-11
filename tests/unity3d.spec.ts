@@ -39,7 +39,7 @@ const job = (page: Page): Promise<Job> =>
 
 const waitPhase = async (page: Page, phase: string, timeout = 120_000) => {
   await expect
-    .poll(async () => (await job(page))?.phase ?? '', { timeout })
+    .poll(async () => ((await job(page))?.phase) ?? '', { timeout })
     .toBe(phase);
 };
 
@@ -182,4 +182,24 @@ test('THE JOB clears waves and keeps the ledger, and Q goes back to the lobby', 
   await expect.poll(async () => (await job(page))?.locked ?? false).toBe(false);
   await page.keyboard.press('KeyQ');
   await page.waitForURL('**/', { timeout: 15_000 });
+});
+test('THE JOB on a phone: the page stick walks him through the rooms', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 860, height: 420 }, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.goto('/unity/');
+  await waitPhase(page, 'play');
+  const cdp = await ctx.newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const before = (await job(page))!;
+  await touch('touchStart', 150, 300);
+  await touch('touchMove', 250, 300);
+  await page.waitForTimeout(900);
+  const after = (await job(page))!;
+  await touch('touchEnd', 0, 0);
+  expect(
+    Math.hypot(after.px - before.px, after.pz - before.pz),
+    'the virtual stick walks him',
+  ).toBeGreaterThan(1);
+  await ctx.close();
 });
