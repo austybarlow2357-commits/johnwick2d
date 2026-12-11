@@ -9,7 +9,12 @@ const NAMES = [
 ] as const;
 export type TexName = (typeof NAMES)[number];
 
+/** Blender-rendered top-down furniture sprites, in public/tex/furn/. */
+const FURN = ["sofa", "bed", "table", "stool", "chair", "wardrobe"] as const;
+export type FurnName = (typeof FURN)[number];
+
 type Cache = Map<TexName, HTMLImageElement | undefined>;
+const furnCache: Map<FurnName, HTMLImageElement | undefined> = new Map();
 
 let cache: Cache | null = null;
 let loading: Promise<void> | null = null;
@@ -18,8 +23,8 @@ let loading: Promise<void> | null = null;
 export function loadTextures(): Promise<void> {
   if (loading) return loading;
   cache = new Map();
-  loading = Promise.all(
-    NAMES.map(
+  loading = Promise.all([
+    ...NAMES.map(
       (name) =>
         new Promise<void>((resolve) => {
           const img = new Image();
@@ -31,7 +36,19 @@ export function loadTextures(): Promise<void> {
           img.src = `tex/${name}.png`;
         }),
     ),
-  ).then(() => undefined);
+    ...FURN.map(
+      (name) =>
+        new Promise<void>((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            furnCache.set(name, img);
+            resolve();
+          };
+          img.onerror = () => resolve();
+          img.src = `tex/furn/${name}.png`;
+        }),
+    ),
+  ]).then(() => undefined);
   return loading;
 }
 
@@ -48,4 +65,9 @@ export function tex(name: TexName): HTMLImageElement | undefined {
 /** True once the named texture has actually loaded. */
 export function hasTex(name: TexName): boolean {
   return !!cache?.get(name);
+}
+
+/** A loaded furniture sprite, or undefined when it failed or is in flight. */
+export function furn(name: FurnName): HTMLImageElement | undefined {
+  return furnCache.get(name);
 }

@@ -1,6 +1,6 @@
 import type { Biome, Prop, PropKind } from '../game/types.js';
 import { RNG, clamp } from '../core/math.js';
-import { tex } from './textures.js';
+import { tex, furn, type FurnName } from './textures.js';
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -1033,6 +1033,39 @@ export function propShadow(ctx: CanvasRenderingContext2D, p: Prop, biome?: Biome
   groundShadow(ctx, p.x + p.height * 0.16, p.y + p.height * 0.1, w, h, a);
 }
 
+const FURN_SPRITE: Partial<Record<Prop['kind'], FurnName>> = {
+  sofa: 'sofa',
+  bed: 'bed',
+  table: 'table',
+  stool: 'stool',
+  wardrobe: 'wardrobe',
+};
+
+/**
+ * Draws a Blender-rendered furniture sprite for a prop, tinted to the biome.
+ * Props are axis-aligned with no rotation field, so orientation comes from the
+ * aspect ratio: a prop wider than it is tall is rotated a quarter turn. The
+ * sprite is drawn at the prop's footprint and the contact shadow is laid by
+ * propShadow() separately.
+ */
+function drawFurnSprite(ctx: CanvasRenderingContext2D, p: Prop): boolean {
+  const name = FURN_SPRITE[p.kind];
+  if (!name) return false;
+  const img = furn(name);
+  if (!img || !img.width) return false;
+  const { x, y, w, h } = p;
+  const rot = w > h * 1.15 ? Math.PI / 2 : 0;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  // Sprite is square; stretch to the prop footprint along the rotated axes.
+  const sw = rot ? h : w;
+  const sh = rot ? w : h;
+  ctx.drawImage(img, -sw / 2, -sh / 2, sw, sh);
+  ctx.restore();
+  return true;
+}
+
 export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, time: number) {
   const { x, y, w, h } = p;
   const dmg = 1 - p.hp / p.maxHp;
@@ -1048,6 +1081,9 @@ export function drawProp(ctx: CanvasRenderingContext2D, p: Prop, biome: Biome, t
     ctx.restore();
     return;
   }
+
+  // Real 3D furniture sprite when one has loaded and this kind has a model.
+  if (drawFurnSprite(ctx, p)) return;
 
   switch (p.kind) {
     case 'pillar': {
