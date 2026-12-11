@@ -51,27 +51,28 @@ def mat(name, color, rough=0.85):
 
 
 def light_and_cam(scene, cam_size):
-    # Bright world so the base colours read as painted, not shadowed: the photo's
-    # furniture is lit white, not lit wood.
+    # Painted-white furniture, but not blown out: enough ambient to read the
+    # base colour, enough key/fill ratio that sides and seams still fall into
+    # shade so the forms read instead of going flat white.
     world = bpy.data.worlds.new("w")
     scene.world = world
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     if bg:
         bg.inputs[0].default_value = (1, 1, 1, 1)
-        bg.inputs[1].default_value = 0.45
+        bg.inputs[1].default_value = 0.30
 
     # Soft overhead key so tops read bright and sides fall into shade.
     key = bpy.data.lights.new("key", "AREA")
-    key.energy = 700
-    key.size = 6
+    key.energy = 900
+    key.size = 5
     ko = bpy.data.objects.new("key", key)
     ko.location = (2, -2, 8)
     ko.rotation_euler = (math.radians(20), math.radians(15), 0)
     scene.collection.objects.link(ko)
 
     fill = bpy.data.lights.new("fill", "AREA")
-    fill.energy = 320
+    fill.energy = 180
     fill.size = 8
     fo = bpy.data.objects.new("fill", fill)
     fo.location = (-4, 3, 6)
@@ -81,9 +82,10 @@ def light_and_cam(scene, cam_size):
     cam_data.type = "ORTHO"
     cam_data.ortho_scale = cam_size
     cam = bpy.data.objects.new("cam", cam_data)
-    # Slight tilt so we see a little of the side — pure top-down reads flat.
-    cam.location = (0, -cam_size * 0.18, cam_size * 1.4)
-    cam.rotation_euler = (math.radians(10), 0, 0)
+    # Enough tilt to see the front/side faces so the forms read as 3D furniture
+    # instead of flat top-down rectangles.
+    cam.location = (0, -cam_size * 0.5, cam_size * 1.25)
+    cam.rotation_euler = (math.radians(26), 0, 0)
     scene.collection.objects.link(cam)
     scene.camera = cam
 
@@ -107,8 +109,8 @@ def shade(o, amt):
 # furniture builders — each returns the objects to keep in the scene
 # ---------------------------------------------------------------------------
 def build_sofa():
-    frame = mat("sofa_frame", (0.80, 0.76, 0.70))
-    cushion = mat("sofa_cushion", (0.90, 0.87, 0.82))
+    frame = mat("sofa_frame", (0.74, 0.70, 0.63))
+    cushion = mat("sofa_cushion", (0.86, 0.83, 0.77))
     box("base", (0, 0, 0.16), (0.9, 0.42, 0.16), frame)
     box("back", (0, -0.34, 0.42), (0.9, 0.10, 0.30), frame)
     box("armL", (-0.82, 0, 0.34), (0.10, 0.42, 0.22), frame)
@@ -119,10 +121,10 @@ def build_sofa():
 
 
 def build_bed():
-    frame = mat("bed_frame", (0.72, 0.66, 0.58))
-    sheet = mat("sheet", (0.90, 0.88, 0.85))
-    blanket = mat("blanket", (0.62, 0.66, 0.60))
-    pillow = mat("pillow", (0.94, 0.93, 0.90))
+    frame = mat("bed_frame", (0.66, 0.60, 0.52))
+    sheet = mat("sheet", (0.88, 0.86, 0.83))
+    blanket = mat("blanket", (0.56, 0.60, 0.54))
+    pillow = mat("pillow", (0.93, 0.92, 0.89))
     box("frame", (0, 0, 0.14), (0.62, 0.95, 0.14), frame)
     box("mattress", (0, 0.05, 0.32), (0.56, 0.86, 0.10), sheet)
     box("blanket", (0, 0.30, 0.40), (0.56, 0.50, 0.06), blanket)
