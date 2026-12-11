@@ -225,4 +225,9 @@ test('THE JOB calls out back-to-back kills, the same as the 2D run', async ({ pa
   expect(streak, 'back-to-back kills climb the streak in 3D too').toBeGreaterThanOrEqual(2);
   // The callout rides for 1.1s; this catches it mid-flight.
   await page.screenshot({ path: 'shots/unity-streak.png' });
+
+  // The shelf is shared: THE JOB's kills feed the 2D trophy ledger.
+  const ach = await page.evaluate(() => localStorage.getItem('baba-yaga-ach') ?? '');
+  expect(ach).toContain('first-blood');
+  expect(ach).toContain('double');
 });

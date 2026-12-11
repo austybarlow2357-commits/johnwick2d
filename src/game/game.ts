@@ -197,6 +197,8 @@ export class Game {
   dyingT = 0;
   /** The title footer line: tap it (or press T) to see the trophy shelf. */
   private trophyHit: { x: number; y: number; w: number; h: number } | null = null;
+  /** Seconds left on the "seed link copied" confirmation. */
+  private seedCopiedT = 0;
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
   private fadeState = '';
@@ -464,6 +466,7 @@ export class Game {
 
   private updateTitle(dt: number) {
     this.titleT += dt;
+    if (this.seedCopiedT > 0) this.seedCopiedT = Math.max(0, this.seedCopiedT - dt);
     this.camera.update(dt, { x: this.player.x, y: this.player.y });
     this.camera.setZoomBias(Math.sin(this.titleT * 0.3) * 0.02);
     this.fx.update(dt);
@@ -476,6 +479,14 @@ export class Game {
     if (this.input.wasPressed('KeyT')) {
       this.audio.ui();
       this.state = 'trophies';
+      return;
+    }
+    // The seed link: S puts this room's URL on the clipboard, seed and all.
+    if (this.input.wasPressed('KeyS')) {
+      const url = `${location.origin}${location.pathname}?seed=${this.seedText}`;
+      if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => { /* denied: the text is on screen anyway */ });
+      this.seedCopiedT = 2.4;
+      this.audio.ui();
       return;
     }
     const th = this.trophyHit;
@@ -4122,12 +4133,13 @@ export class Game {
       ['THE JOB (3D)', 'J'],
       ['PAUSE', 'ESC'],
       ['VOLUME', ',  .'],
+      ['SEED LINK', 'S'],
     ];
     if (L.showControls) {
       const cols = this.vw >= 860 ? 3 : 2;
       const short = cols === 2;
       // Compact labels so a narrow window never collides columns.
-      const shortLabels = ['MOVE', 'AIM', 'FIRE', 'WHIP', 'KNEE', 'CROUCH', 'RELOAD', 'SWAP', 'PICK', 'FOCUS', 'JOB 3D', 'PAUSE', 'VOL'];
+      const shortLabels = ['MOVE', 'AIM', 'FIRE', 'WHIP', 'KNEE', 'CROUCH', 'RELOAD', 'SWAP', 'PICK', 'FOCUS', 'JOB 3D', 'PAUSE', 'VOL', 'SEED'];
       const gridW = Math.min(this.vw - 24, cols * 330);
       const gx = cx - gridW / 2;
       const colW = gridW / cols;
@@ -4158,6 +4170,12 @@ export class Game {
     }
     // The whole footer line opens the shelf, won trophies or none at all.
     this.trophyHit = { x: cx - 170, y: L.bestY - 13, w: 340, h: trophy && this.vw < 560 ? 42 : 26 };
+    if (this.seedCopiedT > 0) {
+      this.text(ctx, 'SEED LINK COPIED  ·  ANYONE CAN RUN THIS ROOM', cx, L.bestY + (this.vw < 560 ? 34 : 22), {
+        size: 11, color: '#e8b54a', align: 'center', spacing: '2px',
+        alpha: clamp(this.seedCopiedT / 0.4, 0, 1),
+      });
+    }
   }
 
   private drawPaused(ctx: CanvasRenderingContext2D) {

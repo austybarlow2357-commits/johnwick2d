@@ -79,6 +79,7 @@ public class JobGame : MonoBehaviour
 
     best = Bridge.Load("jobBest");
     if (string.IsNullOrEmpty(best)) best = "0";
+    LoadAch();
 
     phase = "intro";
     introT = 2.4f;
@@ -87,6 +88,32 @@ public class JobGame : MonoBehaviour
   }
 
   readonly HashSet<string> warned = new HashSet<string>();
+
+  // The trophy shelf, shared with the 2D run through one localStorage key.
+  readonly HashSet<string> ach = new HashSet<string>();
+
+  void LoadAch()
+  {
+    string raw = Bridge.Load("baba-yaga-ach");
+    foreach (var part in raw.Split('"'))
+      if (part.Length > 0 && part != "[" && part != "]" && part != ",") ach.Add(part);
+  }
+
+  void Unlock(string id)
+  {
+    if (ach.Contains(id)) return;
+    ach.Add(id);
+    var sb = new System.Text.StringBuilder("[");
+    bool first = true;
+    foreach (var a in ach)
+    {
+      if (!first) sb.Append(",");
+      sb.Append("\"").Append(a).Append("\"");
+      first = false;
+    }
+    sb.Append("]");
+    Bridge.Store("baba-yaga-ach", sb.ToString());
+  }
 
   /// <summary>Run one subsystem's update; a throw logs once and the loop lives.</summary>
   void Tick(string who, System.Action act)
@@ -267,6 +294,8 @@ public class JobGame : MonoBehaviour
 
   public void KillHost(Host h, bool daisyHit)
   {
+    // The shelf is shared between modes: THE JOB's kills count for it too.
+    Unlock("first-blood");
     if (daisyHit)
     {
       daisyKills++;
@@ -283,7 +312,10 @@ public class JobGame : MonoBehaviour
       streakN = streakT > 0 ? streakN + 1 : 1;
       streakT = 2.5f;
       if (streakN >= 2)
+      {
         hud.Callout(STREAK_TITLES[Mathf.Min(streakN - 2, STREAK_TITLES.Length - 1)]);
+        Unlock("double");
+      }
     }
     // Bank the ledger now: a run cut short by a page reload still counts.
     int b2;

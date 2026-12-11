@@ -1063,3 +1063,18 @@ test('the trophy shelf opens from the title and closes on a key', async ({ page 
     .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
     .toBe('title');
 });
+
+test('S copies the seed link from the title', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'title');
+
+  await page.keyboard.press('KeyS');
+  const res = await page.evaluate(() => ({
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    t: (window.__game as any).seedCopiedT,
+    state: (window as any).__game.state,
+  }));
+  expect(res.t, 'the confirmation is on screen').toBeGreaterThan(0);
+  expect(res.state, 'and the title stays put').toBe('title');
+});
