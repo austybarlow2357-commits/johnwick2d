@@ -3483,11 +3483,19 @@ export class Game {
     if (this.grade) {
       const g = this.grade;
       const a = clamp(g.t / 3, 0, 1);
+      // Pop in: the letter slams down from 2.4x over the first fifth of a
+      // second, then settles. An S-rank should feel earned, not printed.
+      const age = 3 - g.t;
+      const pop = age < 0.2 ? 1 + (1 - age / 0.2) * 1.4 : 1;
       ctx.save();
       ctx.globalAlpha = Math.min(1, a * 2);
+      // Far enough in from the edge that the slam-down scale never clips.
+      const gx = Math.max(120, this.vw - 110);
+      ctx.translate(gx, this.vh * 0.4);
+      ctx.scale(pop, pop);
       const col = g.letter === 'S' ? '#f2d98a' : g.letter === 'A' ? '#8fd694' : g.letter === 'B' ? '#9ab6d6' : '#b9b4a6';
-      this.text(ctx, g.letter, this.vw - 90, this.vh * 0.4, { size: 96, color: col, align: 'center' });
-      this.text(ctx, 'RANK', this.vw - 90, this.vh * 0.4 + 24, { size: 12, color: '#9aa0ad', align: 'center', spacing: '4px' });
+      this.text(ctx, g.letter, 0, 0, { size: 96, color: col, align: 'center' });
+      this.text(ctx, 'RANK', 0, 24, { size: 12, color: '#9aa0ad', align: 'center', spacing: '4px' });
       ctx.restore();
     }
 
