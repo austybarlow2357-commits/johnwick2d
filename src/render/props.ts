@@ -35,6 +35,7 @@ function texRect(
   img: HTMLImageElement | undefined,
   x: number, y: number, w: number, h: number,
   scale: number, alpha: number, _tint: string,
+  blend: GlobalCompositeOperation = 'multiply',
 ) {
   if (!img || !img.width) return;
   ctx.save();
@@ -46,7 +47,7 @@ function texRect(
   m.e = -((x * 0.731 + y * 0.417) % s);
   m.f = -((y * 0.613 + x * 0.289) % s);
   pattern.setTransform(m);
-  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalCompositeOperation = blend;
   ctx.globalAlpha = alpha;
   ctx.fillStyle = pattern;
   ctx.fillRect(x, y, w, h);
@@ -355,12 +356,14 @@ export function makeFloorCanvas(
   // the biome. Marble for the Continental, dark wood for Osaka, wood and
   // concrete for Berlin and Paris, fabric for the neon floors.
   const surface = {
-    continental: { img: tex('marble'), tint: biome.floorA, scale: 300, alpha: 0.9 },
-    osaka: { img: tex('wood2'), tint: biome.floorB, scale: 200, alpha: 1 },
-    berlin: { img: tex('wood'), tint: biome.floorA, scale: 220, alpha: 0.95 },
-    paris: { img: tex('wood2'), tint: biome.floorB, scale: 220, alpha: 0.95 },
-  }[biome.id] ?? { img: tex('marble'), tint: biome.floorA, scale: 300, alpha: 0.85 };
-  texRect(ctx, surface.img, 0, 0, w, h, surface.scale, surface.alpha, surface.tint);
+    // The Continental is a bright marble house: its floor must stay cream, so
+    // the scan is laid as grain over the colour, not multiplied into it.
+    continental: { img: tex('marble'), tint: biome.floorA, scale: 300, alpha: 0.62, blend: 'source-over' as GlobalCompositeOperation },
+    osaka: { img: tex('wood2'), tint: biome.floorB, scale: 200, alpha: 1, blend: 'multiply' as GlobalCompositeOperation },
+    berlin: { img: tex('wood'), tint: biome.floorA, scale: 220, alpha: 0.95, blend: 'multiply' as GlobalCompositeOperation },
+    paris: { img: tex('wood2'), tint: biome.floorB, scale: 220, alpha: 0.95, blend: 'multiply' as GlobalCompositeOperation },
+  }[biome.id] ?? { img: tex('marble'), tint: biome.floorA, scale: 300, alpha: 0.62, blend: 'source-over' as GlobalCompositeOperation };
+  texRect(ctx, surface.img, 0, 0, w, h, surface.scale, surface.alpha, surface.tint, surface.blend);
 
   // Tile grid with per-tile tint variation.
   for (let ty = 0; ty < rows; ty++) {
