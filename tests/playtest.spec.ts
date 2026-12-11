@@ -754,6 +754,17 @@ test('back-to-back kills announce themselves: the multi-kill streak calls out', 
     const g: any = window.__game;
     const p = g.player;
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    // A gunner one tile away in EVERY direction: the player's aim is fixed,
+    // so a spawn only works if it lands in front, and which direction that
+    // is varies with the room. Try every compass point until one survives.
+    const dirs = [Math.PI, 0, Math.PI / 2, -Math.PI / 2, Math.PI * 0.75, -Math.PI * 0.75, Math.PI * 0.25, -Math.PI * 0.25];
+    const spawn = () => {
+      for (const d of dirs) {
+        g.spawnEnemyFor('gunner', p.x + Math.cos(d) * 150, p.y + Math.sin(d) * 150, d + Math.PI);
+        const cand = g.enemies[g.enemies.length - 1];
+        if (cand.alive) return;
+      }
+    };
     // Empty the arena and freeze the wave spawner (a big waveTimer blocks
     // both wave advance and firing), so only these kills count.
     g.enemies.length = 0;
@@ -766,7 +777,7 @@ test('back-to-back kills announce themselves: the multi-kill streak calls out', 
     g.room.waveTimer = 999;
     const out: (string | null)[] = [];
     for (let i = 0; i < 3; i++) {
-      g.spawnEnemyFor('gunner', p.x + 150, p.y, Math.PI);
+      spawn();
       const e = g.enemies[g.enemies.length - 1];
       g.damageEnemy(e, 99999, 0);
       await wait(200);
@@ -775,7 +786,7 @@ test('back-to-back kills announce themselves: the multi-kill streak calls out', 
     // Outside the window the streak restarts at zero.
     g.streakT = 0.01;
     await wait(120);
-    g.spawnEnemyFor('gunner', p.x + 150, p.y, Math.PI);
+    spawn();
     const e2 = g.enemies[g.enemies.length - 1];
     g.damageEnemy(e2, 99999, 0);
     return { calls: out, afterGap: g.streakN };

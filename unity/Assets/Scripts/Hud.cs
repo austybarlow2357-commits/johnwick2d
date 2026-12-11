@@ -22,11 +22,12 @@ public class Hud : MonoBehaviour
     return font;
   }
 
-  Text score, banner, sub, hintL, hintR, magText, resume, endTitle, endRows, endPrompt, tracker;
+  Text score, banner, sub, hintL, hintR, magText, resume, endTitle, endRows, endPrompt, tracker, callout;
   Image flash, endPanel;
   readonly Image[] hearts = new Image[6];
   readonly Image[] mags = new Image[6];
   float bannerT;
+  float calloutT;
 
   public void Build()
   {
@@ -67,6 +68,9 @@ public class Hud : MonoBehaviour
 
     banner = Txt(rootT, new Vector2(0.5f, 0.5f), new Vector2(0, 64), 46, Rooms.Hex("#f2d98a"), TextAnchor.MiddleCenter);
     sub = Txt(rootT, new Vector2(0.5f, 0.5f), new Vector2(0, 12), 15, Rooms.Hex("#c9c6bd"), TextAnchor.MiddleCenter);
+    // The multi-kill callout rides above the banner, in the same orange as 2D.
+    callout = Txt(rootT, new Vector2(0.5f, 0.74f), new Vector2(0, 0), 34, Rooms.Hex("#ff9a5a"), TextAnchor.MiddleCenter);
+    callout.color = new Color(1f, 0.6f, 0.35f, 0);
     resume = Txt(rootT, new Vector2(0.5f, 0.5f), new Vector2(0, -46), 16, Rooms.Hex("#f4f2ea"), TextAnchor.MiddleCenter);
     resume.text = "CLICK TO RESUME";
     resume.gameObject.SetActive(false);
@@ -137,6 +141,14 @@ public class Hud : MonoBehaviour
     bannerT = 2.6f;
   }
 
+  /// <summary>The multi-kill callout: slams in over 0.18s, fades over 0.3s.</summary>
+  public void Callout(string t)
+  {
+    if (!callout) return;
+    callout.text = t;
+    calloutT = 1.1f;
+  }
+
   public void Tick(float dt)
   {
     if (bannerT > 0)
@@ -146,6 +158,20 @@ public class Hud : MonoBehaviour
       banner.color = new Color(0.949f, 0.851f, 0.541f, a);
       sub.color = new Color(0.788f, 0.776f, 0.741f, a);
       if (bannerT <= 0) { banner.color = new Color(0.949f, 0.851f, 0.541f, 0); sub.color = new Color(0.788f, 0.776f, 0.741f, 0); }
+    }
+    if (calloutT > 0)
+    {
+      calloutT -= dt;
+      float age = 1.1f - calloutT;
+      float a = age < 0.1f ? age / 0.1f : Mathf.Clamp01(calloutT / 0.3f);
+      float s = age < 0.18f ? 1f + (1f - age / 0.18f) * 0.5f : 1f;
+      callout.color = new Color(1f, 0.6f, 0.35f, a);
+      ((RectTransform)callout.transform).localScale = Vector3.one * s;
+      if (calloutT <= 0)
+      {
+        callout.color = new Color(1f, 0.6f, 0.35f, 0);
+        ((RectTransform)callout.transform).localScale = Vector3.one;
+      }
     }
   }
 

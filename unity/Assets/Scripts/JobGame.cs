@@ -23,7 +23,13 @@ public class JobGame : MonoBehaviour
 
   public int wave, kills, daisyKills, score, combo, maxCombo;
   public float comboT, introT, gapT, spawnT, flickT;
+  public int streakN;
+  public float streakT;
   public string best = "0";
+
+  /// <summary>Multi-kill callouts, zero-based from the double.</summary>
+  static readonly string[] STREAK_TITLES =
+    { "DOUBLE KILL", "TRIPLE KILL", "QUAD KILL", "RAMPAGE", "OVERKILL", "GODLIKE", "LEGENDARY" };
 
   readonly List<Host.Kind> spawnQueue = new List<Host.Kind>();
   bool lobbyFirst;
@@ -157,6 +163,11 @@ public class JobGame : MonoBehaviour
 
       comboT -= dt;
       if (comboT <= 0) combo = 0;
+      if (streakT > 0)
+      {
+        streakT -= dt;
+        if (streakT <= 0) streakN = 0;
+      }
       if (player.hp <= 0) End("YOU WENT DOWN");
     }
     else if (phase == "over")
@@ -250,6 +261,11 @@ public class JobGame : MonoBehaviour
       maxCombo = Mathf.Max(maxCombo, combo);
       score += 100 * Mathf.Min(combo, 8);
       kills++;
+      // The same callouts as the 2D run: back-to-back kills announce themselves.
+      streakN = streakT > 0 ? streakN + 1 : 1;
+      streakT = 2.5f;
+      if (streakN >= 2)
+        hud.Callout(STREAK_TITLES[Mathf.Min(streakN - 2, STREAK_TITLES.Length - 1)]);
     }
     // Bank the ledger now: a run cut short by a page reload still counts.
     int b2;
