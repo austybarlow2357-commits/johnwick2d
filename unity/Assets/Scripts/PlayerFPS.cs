@@ -17,10 +17,13 @@ public class PlayerFPS : MonoBehaviour
   public float yaw = 90f, pitch;
   public int hp = 6, maxHp = 6;
   public float hurtT, invulnT, dashT, dashCd, bobT;
+  /** THE TONIC: seconds of ×2 damage left on the clock. */
+  public float tonicT;
   Vector2 dashDir;
 
   public void Update0(float dt, bool active)
   {
+    if (active && tonicT > 0) tonicT = Mathf.Max(0, tonicT - dt);
     // On a touch device the stick's horizontal axis turns the head: there
     // is no mouse to look with, and pointer lock eats the touch stream.
     if (active && TouchInput.IsTouch && Mathf.Abs(TouchInput.MoveX) > 0.2f)

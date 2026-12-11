@@ -22,7 +22,7 @@ public class Hud : MonoBehaviour
     return font;
   }
 
-  Text score, banner, sub, hintL, hintR, magText, resume, endTitle, endRows, endPrompt, tracker, callout;
+  Text score, banner, sub, hintL, hintR, magText, resume, endTitle, endRows, endPrompt, tracker, callout, tonic;
   Image flash, endPanel;
   readonly Image[] hearts = new Image[6];
   readonly Image[] mags = new Image[6];
@@ -70,6 +70,8 @@ public class Hud : MonoBehaviour
     sub = Txt(rootT, new Vector2(0.5f, 0.5f), new Vector2(0, 12), 15, Rooms.Hex("#c9c6bd"), TextAnchor.MiddleCenter);
     // The multi-kill callout rides above the banner, in the same orange as 2D.
     callout = Txt(rootT, new Vector2(0.5f, 0.74f), new Vector2(0, 0), 34, Rooms.Hex("#ff9a5a"), TextAnchor.MiddleCenter);
+    // The tonic countdown rides under the callout: heavy hands, timed.
+    tonic = Txt(rootT, new Vector2(0.5f, 0.665f), new Vector2(0, 0), 15, Rooms.Hex("#f2d98a"), TextAnchor.MiddleCenter);
     callout.color = new Color(1f, 0.6f, 0.35f, 0);
     resume = Txt(rootT, new Vector2(0.5f, 0.5f), new Vector2(0, -46), 16, Rooms.Hex("#f4f2ea"), TextAnchor.MiddleCenter);
     resume.text = "CLICK TO RESUME";
@@ -147,6 +149,19 @@ public class Hud : MonoBehaviour
     if (!callout) return;
     callout.text = t;
     calloutT = 1.1f;
+  }
+
+  /// <summary>The tonic countdown: seconds of heavy hands left, or silence.</summary>
+  public void Tonic(float s)
+  {
+    if (!tonic) return;
+    if (s <= 0.05f)
+    {
+      tonic.color = new Color(0.949f, 0.851f, 0.541f, 0);
+      return;
+    }
+    tonic.text = "THE TONIC  ·  ×2 DAMAGE  ·  " + Mathf.Ceil(s) + "s";
+    tonic.color = new Color(0.949f, 0.851f, 0.541f, 0.92f);
   }
 
   public void Tick(float dt)

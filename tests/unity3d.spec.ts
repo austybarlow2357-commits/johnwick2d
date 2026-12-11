@@ -16,6 +16,7 @@ type Job = {
   mag: number;
   combo: number;
   streakN: number;
+  tonicT: number;
   best: string;
   px: number;
   pz: number;
@@ -230,4 +231,18 @@ test('THE JOB calls out back-to-back kills, the same as the 2D run', async ({ pa
   const ach = await page.evaluate(() => localStorage.getItem('baba-yaga-ach') ?? '');
   expect(ach).toContain('first-blood');
   expect(ach).toContain('double');
+});
+
+test('THE JOB drinks THE TONIC, the same heavy hands as the 2D run', async ({ page }) => {
+  await page.goto('/unity/');
+  await waitPhase(page, 'play');
+
+  // The page sets the hook and the bottle lands at his feet; it drinks itself.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).__tf_tonic = true;
+  });
+  await page.waitForTimeout(600);
+  const j = await job(page);
+  expect(j && j.tonicT, 'the tonic is on the clock').toBeGreaterThan(0);
 });

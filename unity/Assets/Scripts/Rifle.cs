@@ -114,7 +114,7 @@ public class Rifle : MonoBehaviour
     Tracer(mz, end);
     flash.transform.position = mz;
     flash.intensity = 5;
-    if (best) { best.Damage(1, false); Blood(end); }
+    if (best) { best.Damage(player.tonicT > 0 ? 2 : 1, false); Blood(end); }
     else if (hitWall) Spark(end);
     return true;
   }

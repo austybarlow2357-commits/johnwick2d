@@ -213,6 +213,10 @@ public class JobGame : MonoBehaviour
         if (first != null) KillHost(first, false);
         if (second != null) KillHost(second, false);
       }
+      // Test hook: the page sets __tf_tonic and a bottle lands at his feet.
+      if (TouchInput.Flag("tonic")) DropPickup(player.pos, "tonic");
+      UpdatePickups(dt);
+      hud.Tonic(player.tonicT);
       if (player.hp <= 0) End("YOU WENT DOWN");
     }
     else if (phase == "over")
@@ -326,6 +330,53 @@ public class JobGame : MonoBehaviour
       Bridge.Store("jobBest", best);
       Bridge.Store("jobBestLatest", best);
     }
+    // The floor is stocked kill by kill, the same as the 2D run.
+    float roll = Random.value;
+    if (roll < 0.3f) DropPickup(h.pos, "health");
+    else if (roll < 0.4f) DropPickup(h.pos, "tonic");
+  }
+
+  class Pickup { public GameObject go; public string kind; public Vector3 at; public float t; }
+  readonly List<Pickup> pickups = new List<Pickup>();
+
+  void DropPickup(Vector3 at, string kind)
+  {
+    var go = GameObject.CreatePrimitive(kind == "health" ? PrimitiveType.Cube : PrimitiveType.Capsule);
+    go.transform.localScale = kind == "health" ? Vector3.one * 0.55f : new Vector3(0.42f, 0.6f, 0.42f);
+    go.GetComponent<MeshRenderer>().sharedMaterial =
+      Rooms.Mat(kind == "health" ? Rooms.Hex("#c94a4a") : Rooms.Hex("#f2d98a"), true, 1.6f);
+    Destroy(go.GetComponent<Collider>());
+    var at2 = at + Vector3.up * 0.9f;
+    go.transform.position = at2;
+    pickups.Add(new Pickup { go = go, kind = kind, at = at2, t = Random.Range(0, 6.28f) });
+  }
+
+  void UpdatePickups(float dt)
+  {
+    for (int i = pickups.Count - 1; i >= 0; i--)
+    {
+      var pk = pickups[i];
+      pk.t += dt;
+      pk.go.transform.position = pk.at + Vector3.up * (Mathf.Sin(pk.t * 3f) * 0.14f);
+      pk.go.transform.Rotate(0, 100f * dt, 0);
+      bool taken =
+        Vector3.Distance(pk.go.transform.position, player.pos + Vector3.up * 1.5f) < 2.2f;
+      if (taken)
+      {
+        if (pk.kind == "health")
+        {
+          player.hp = Mathf.Min(player.maxHp, player.hp + 2);
+          hud.Callout("+2 SUIT");
+        }
+        else
+        {
+          player.tonicT = 8f;
+          hud.Callout("THE TONIC");
+        }
+        hud.SetHp(player.hp);
+      }
+      if (taken || pk.t > 26f) { Destroy(pk.go); pickups.RemoveAt(i); }
+    }
   }
 
   public void Decal(Vector3 p)
@@ -362,6 +413,7 @@ public class JobGame : MonoBehaviour
     sb.Append(",\"daisyKills\":").Append(daisyKills).Append(",\"score\":").Append(score);
     sb.Append(",\"hp\":").Append(player.hp).Append(",\"mag\":").Append(rifle.mag);
     sb.Append(",\"combo\":").Append(combo).Append(",\"streakN\":").Append(streakN)
+      .Append(",\"tonicT\":").Append(player.tonicT.ToString("F1", System.Globalization.CultureInfo.InvariantCulture))
       .Append(",\"best\":\"").Append(best).Append("\"");
     sb.Append(",\"px\":").Append(player.pos.x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
     sb.Append(",\"pz\":").Append(player.pos.z.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
