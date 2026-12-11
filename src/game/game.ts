@@ -155,6 +155,9 @@ export class Game {
   banner: { title: string; sub: string; t: number; max: number } | null = null;
   grade: { letter: string; t: number } | null = null;
   gameOverT = 0;
+  /** Fade-from-black on every state change; '' means "not initialised yet". */
+  private fadeT = 0;
+  private fadeState = '';
   titleT = 0;
   muted = false;
   glows: Glow[] = [];
@@ -362,6 +365,13 @@ export class Game {
       this.setVolume(this.volume + 0.05);
       this.audio.ui();
     }
+
+    // State changes fade in from black instead of hard-cutting.
+    if (this.state !== this.fadeState) {
+      this.fadeState = this.state;
+      this.fadeT = 0.4;
+    }
+    this.fadeT = Math.max(0, this.fadeT - dt);
 
     switch (this.state) {
       case 'title': this.updateTitle(dt); break;
@@ -2450,6 +2460,7 @@ export class Game {
     this.drawEnemyMarkers(ctx);
     this.drawHud(ctx);
     this.drawOverlays(ctx);
+    this.drawFade(ctx);
   }
 
   /**
@@ -3548,6 +3559,16 @@ export class Game {
   private veil(ctx: CanvasRenderingContext2D, a: number) {
     ctx.save();
     ctx.fillStyle = `rgba(6,7,11,${a})`;
+    ctx.fillRect(0, 0, this.vw, this.vh);
+    ctx.restore();
+  }
+
+  /** The black curtain that eases away after every state change. */
+  private drawFade(ctx: CanvasRenderingContext2D) {
+    if (this.fadeT <= 0) return;
+    const k = clamp(this.fadeT / 0.4, 0, 1);
+    ctx.save();
+    ctx.fillStyle = `rgba(6,7,11,${k * 0.95})`;
     ctx.fillRect(0, 0, this.vw, this.vh);
     ctx.restore();
   }
