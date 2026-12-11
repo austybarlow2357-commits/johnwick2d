@@ -743,3 +743,46 @@ test('a harder difficulty pays more: the score multiplier follows the risk', asy
   expect(excom / baba, 'EXCOMMUNICADO pays about 1.3x').toBeGreaterThan(1.2);
   expect(excom / baba).toBeLessThan(1.4);
 });
+
+test('back-to-back kills announce themselves: the multi-kill streak calls out', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+
+  // Three kills inside the combo window: the callout should climb.
+  const calls = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    // Empty the arena and freeze the wave spawner (a big waveTimer blocks
+    // both wave advance and firing), so only these kills count.
+    g.enemies.length = 0;
+    g.combo = 0;
+    g.comboT = 0;
+    g.streakN = 0;
+    g.streakT = 0;
+    g.streak = null;
+    g.room.pendingSpawns.length = 0;
+    g.room.waveTimer = 999;
+    const out: (string | null)[] = [];
+    for (let i = 0; i < 3; i++) {
+      g.spawnEnemyFor('gunner', p.x + 150, p.y, Math.PI);
+      const e = g.enemies[g.enemies.length - 1];
+      g.damageEnemy(e, 99999, 0);
+      await wait(200);
+      out.push(g.streak ? g.streak.title : null);
+    }
+    // Outside the window the streak restarts at zero.
+    g.streakT = 0.01;
+    await wait(120);
+    g.spawnEnemyFor('gunner', p.x + 150, p.y, Math.PI);
+    const e2 = g.enemies[g.enemies.length - 1];
+    g.damageEnemy(e2, 99999, 0);
+    return { calls: out, afterGap: g.streakN };
+  });
+  expect(calls.calls[0], 'first kill announces nothing').toBeNull();
+  expect(calls.calls[1], 'second kill is a double').toBe('DOUBLE KILL');
+  expect(calls.calls[2], 'third kill is a triple').toBe('TRIPLE KILL');
+  expect(calls.afterGap, 'the streak restarts after the window lapses').toBe(1);
+  await page.screenshot({ path: 'shots/pw-streak.png' });
+});

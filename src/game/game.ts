@@ -50,6 +50,9 @@ const DIFFS = [
   { id: 'excommunicado', name: 'EXCOMMUNICADO', hp: 1.28, dmg: 1.3, budget: 1.25, score: 1.3 },
 ];
 
+/** Multi-kill callouts, John Wick style. */
+const STREAK_TITLES = ['DOUBLE KILL', 'TRIPLE KILL', 'QUAD KILL', 'RAMPAGE', 'OVERKILL', 'GODLIKE', 'LEGENDARY'];
+
 /** Each boss wears his own suit. */
 const BOSS_SUITS: Record<string, Suit> = {
   boss: { jacket: '#0f1015', shirt: '#f4f5f8', tie: '#c9a24a', hair: '#14131a', skin: '#d2a071', accent: '#e8b54a', hat: 'fedora' },
@@ -154,6 +157,10 @@ export class Game {
   // --- ui -------------------------------------------------------------------
   banner: { title: string; sub: string; t: number; max: number } | null = null;
   grade: { letter: string; t: number } | null = null;
+  /** Multi-kill callout: DOUBLE KILL, TRIPLE KILL… */
+  streak: { title: string; t: number; max: number } | null = null;
+  private streakN = 0;
+  private streakT = 0;
   gameOverT = 0;
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
@@ -276,6 +283,9 @@ export class Game {
     this.fx.clear();
     this.grade = null;
     this.banner = null;
+    this.streak = null;
+    this.streakN = 0;
+    this.streakT = 0;
     this.gameOverT = 0;
     this.newRoom(quiet);
     if (!quiet) this.state = 'playing';
@@ -307,6 +317,8 @@ export class Game {
     this.fx.clear();
     this.combo = 0;
     this.comboT = 0;
+    this.streakN = 0;
+    this.streakT = 0;
     if (!quiet) {
       this.banner = {
         title: r.isBoss ? `FLOOR ${r.floor}` : `ROOM ${this.roomIndex + 1}`,
@@ -679,6 +691,10 @@ export class Game {
       this.comboT -= sdt;
       if (this.comboT <= 0) this.combo = 0;
     }
+    if (this.streakT > 0) {
+      this.streakT -= sdt;
+      if (this.streakT <= 0) this.streakN = 0;
+    }
 
     if (this.banner) {
       this.banner.t -= dt;
@@ -687,6 +703,10 @@ export class Game {
     if (this.grade) {
       this.grade.t -= dt;
       if (this.grade.t <= 0) this.grade = null;
+    }
+    if (this.streak) {
+      this.streak.t -= dt;
+      if (this.streak.t <= 0) this.streak = null;
     }
 
     this.checkRoomClear(dt);
@@ -1810,6 +1830,16 @@ export class Game {
     this.combo++;
     this.comboT = 2.5 * this.mods.comboWindow;
     this.bestCombo = Math.max(this.bestCombo, this.combo);
+    // Back-to-back kills within the window announce themselves.
+    this.streakN = this.streakT > 0 ? this.streakN + 1 : 1;
+    this.streakT = 2.5 * this.mods.comboWindow;
+    if (this.streakN >= 2) {
+      // streakN 2 is a double: the titles are zero-based from there.
+      const idx = Math.min(this.streakN - 2, STREAK_TITLES.length - 1);
+      this.streak = {
+        title: `${STREAK_TITLES[idx] ?? `×${this.streakN}`}`, t: 1.1, max: 1.1,
+      };
+    }
     const gained = Math.round(e.scoreVal * this.mult * DIFFS[this.diffIndex].score);
     this.score += gained;
     this.fx.text(e.x, e.y - 26, `+${gained}`, this.combo >= 4 ? '#ffd36a' : '#f0e6d2', this.combo >= 4 ? 22 : 16);
@@ -3476,6 +3506,21 @@ export class Game {
       ctx.globalAlpha = a;
       this.text(ctx, b.title, this.vw / 2, this.vh * 0.34, { size: 46, color: '#f2f0e8', align: 'center', spacing: '8px' });
       this.text(ctx, b.sub, this.vw / 2, this.vh * 0.34 + 30, { size: 15, color: '#b9b4a6', align: 'center', spacing: '4px' });
+      ctx.restore();
+    }
+
+    // --- multi-kill callout ---
+    if (this.streak) {
+      const s = this.streak;
+      const age = s.max - s.t;
+      // Fades in fast, fades out slow; slams down from 1.5x as it arrives.
+      const a = age < 0.1 ? age / 0.1 : Math.min(1, s.t / 0.3);
+      const pop = age < 0.18 ? 1 + (1 - age / 0.18) * 0.5 : 1;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.translate(this.vw / 2, this.vh * 0.26);
+      ctx.scale(pop, pop);
+      this.text(ctx, s.title, 0, 0, { size: 34, color: '#ff9a5a', align: 'center', spacing: '6px' });
       ctx.restore();
     }
 
