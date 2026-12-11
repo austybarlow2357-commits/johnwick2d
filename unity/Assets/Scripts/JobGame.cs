@@ -168,6 +168,24 @@ public class JobGame : MonoBehaviour
         streakT -= dt;
         if (streakT <= 0) streakN = 0;
       }
+      // Test hook: the page sets __tf_streak and the two nearest hosts go
+      // down back-to-back — the callout fires without anybody having to aim.
+      // Read-and-clear, exactly like the touch flags.
+      if (TouchInput.Flag("streak"))
+      {
+        Host first = null, second = null;
+        float fd = 1e9f, sd = 1e9f;
+        foreach (var h in hosts)
+        {
+          if (!h.alive) continue;
+          float d = (h.pos.x - player.pos.x) * (h.pos.x - player.pos.x)
+                  + (h.pos.z - player.pos.z) * (h.pos.z - player.pos.z);
+          if (d < fd) { sd = fd; second = first; fd = d; first = h; }
+          else if (d < sd) { sd = d; second = h; }
+        }
+        if (first != null) KillHost(first, false);
+        if (second != null) KillHost(second, false);
+      }
       if (player.hp <= 0) End("YOU WENT DOWN");
     }
     else if (phase == "over")
@@ -311,7 +329,8 @@ public class JobGame : MonoBehaviour
     sb.Append(",\"wave\":").Append(wave + 1).Append(",\"kills\":").Append(kills);
     sb.Append(",\"daisyKills\":").Append(daisyKills).Append(",\"score\":").Append(score);
     sb.Append(",\"hp\":").Append(player.hp).Append(",\"mag\":").Append(rifle.mag);
-    sb.Append(",\"combo\":").Append(combo).Append(",\"best\":\"").Append(best).Append("\"");
+    sb.Append(",\"combo\":").Append(combo).Append(",\"streakN\":").Append(streakN)
+      .Append(",\"best\":\"").Append(best).Append("\"");
     sb.Append(",\"px\":").Append(player.pos.x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
     sb.Append(",\"pz\":").Append(player.pos.z.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
     sb.Append(",\"yaw\":").Append(player.yaw.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));

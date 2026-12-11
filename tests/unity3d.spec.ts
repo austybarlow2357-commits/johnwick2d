@@ -15,6 +15,7 @@ type Job = {
   hp: number;
   mag: number;
   combo: number;
+  streakN: number;
   best: string;
   px: number;
   pz: number;
@@ -202,4 +203,26 @@ test('THE JOB on a phone: the page stick walks him through the rooms', async ({ 
     'the virtual stick walks him',
   ).toBeGreaterThan(1);
   await ctx.close();
+});
+
+test('THE JOB calls out back-to-back kills, the same as the 2D run', async ({ page }) => {
+  await page.goto('/unity/');
+  await waitPhase(page, 'play');
+
+  // The page sets the streak hook and the two nearest hosts go down
+  // back-to-back. Retry in case a wave has not put two hosts on the field
+  // yet — the hook only kills what is alive.
+  let streak = 0;
+  for (let i = 0; i < 8 && streak < 2; i++) {
+    await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (window as any).__tf_streak = true;
+    });
+    await page.waitForTimeout(450);
+    const j = await job(page);
+    if (j) streak = j.streakN;
+  }
+  expect(streak, 'back-to-back kills climb the streak in 3D too').toBeGreaterThanOrEqual(2);
+  // The callout rides for 1.1s; this catches it mid-flight.
+  await page.screenshot({ path: 'shots/unity-streak.png' });
 });
