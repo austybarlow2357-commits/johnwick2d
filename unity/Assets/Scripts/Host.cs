@@ -9,7 +9,7 @@ using UnityEngine;
 /// </summary>
 public class Host : MonoBehaviour
 {
-  public enum Kind { Rusher, Gunner, Brute }
+  public enum Kind { Rusher, Gunner, Brute, Sentinel }
 
   public Kind kind;
   public bool alive = true;
@@ -47,9 +47,9 @@ public class Host : MonoBehaviour
   {
     kind = k;
     pos = spawn;
-    maxHp = k == Kind.Rusher ? 2 : k == Kind.Gunner ? 3 : 7;
+    maxHp = k == Kind.Rusher ? 2 : k == Kind.Gunner ? 3 : k == Kind.Sentinel ? 5 : 7;
     hp = maxHp;
-    speed = k == Kind.Rusher ? 15f : k == Kind.Gunner ? 10.5f : 7.5f;
+    speed = k == Kind.Rusher ? 15f : k == Kind.Gunner ? 10.5f : k == Kind.Sentinel ? 6.5f : 7.5f;
     enterTarget = new Vector3(Mathf.Clamp(spawn.x, Rooms.X0(Rooms.RoomOf(spawn.x)) + 14, Rooms.X0(Rooms.RoomOf(spawn.x)) + Rooms.W - 14), 0, 26);
     Build(seed);
   }
@@ -71,16 +71,20 @@ public class Host : MonoBehaviour
     legR = Hip(0.45f);
     armL = Shoulder(-0.98f);
     armR = Shoulder(0.98f);
-    if (kind == Kind.Gunner)
+    if (kind == Kind.Gunner || kind == Kind.Sentinel)
     {
       var gun = GameObject.CreatePrimitive(PrimitiveType.Cube);
       gun.transform.SetParent(armR, true);
       gun.transform.localPosition = new Vector3(0, -1.5f, 0.6f);
-      gun.transform.localScale = new Vector3(0.34f, 0.4f, 1.7f);
+      // The sentinel carries a sawn-off: wider, blunter, heavier.
+      gun.transform.localScale = kind == Kind.Sentinel
+        ? new Vector3(0.5f, 0.46f, 1.9f)
+        : new Vector3(0.34f, 0.4f, 1.7f);
       gun.GetComponent<MeshRenderer>().sharedMaterial = Rooms.Mat(Gun);
       Destroy(gun.GetComponent<Collider>());
     }
     if (kind == Kind.Brute) root.transform.localScale = Vector3.one * 1.35f;
+    if (kind == Kind.Sentinel) root.transform.localScale = Vector3.one * 1.15f;
   }
 
   GameObject Part(PrimitiveType p, Material m, float x, float y, float z, Vector3 scale)
@@ -152,9 +156,16 @@ public class Host : MonoBehaviour
       case "walk":
         if (mr == pr)
         {
-          target = player.pos;
-          if (kind != Kind.Gunner && distP < 7.5f && lungeCd <= 0) { state = "wind"; windT = 0.32f; }
-          else if (kind == Kind.Gunner && distP < 38 && fireCd <= 0) { state = "aim"; aimT = 0.45f; }
+          // The sentinel is the anchor: he holds his lane. Too close, he
+          // backs away; the rest of them come straight for you.
+          if (kind == Kind.Sentinel && distP < 11f)
+          {
+            Vector2 away = new Vector2(pos.x - player.pos.x, pos.z - player.pos.z).normalized;
+            target = new Vector3(pos.x - away.x * 10f, 0, pos.z - away.y * 10f);
+          }
+          else target = player.pos;
+          if (kind != Kind.Gunner && kind != Kind.Sentinel && distP < 7.5f && lungeCd <= 0) { state = "wind"; windT = 0.32f; }
+          else if ((kind == Kind.Gunner || kind == Kind.Sentinel) && distP < 38 && fireCd <= 0) { state = "aim"; aimT = kind == Kind.Sentinel ? 0.7f : 0.45f; }
         }
         else
         {
@@ -188,7 +199,7 @@ public class Host : MonoBehaviour
       case "aim":
         aimT -= dt;
         FaceToward(player.pos);
-        if (aimT <= 0) { Fire(); fireCd = 1.7f; state = "walk"; }
+        if (aimT <= 0) { Fire(); fireCd = kind == Kind.Sentinel ? 2.4f : 1.7f; state = "walk"; }
         break;
     }
 
@@ -212,7 +223,7 @@ public class Host : MonoBehaviour
     legL.localEulerAngles = new Vector3(sw, 0, 0);
     legR.localEulerAngles = new Vector3(-sw, 0, 0);
     armL.localEulerAngles = new Vector3(-sw * 0.7f, 0, 0);
-    armR.localEulerAngles = kind == Kind.Gunner
+    armR.localEulerAngles = kind == Kind.Gunner || kind == Kind.Sentinel
       ? new Vector3(-24, 0, 0)
       : new Vector3(sw * 0.7f, 0, 0);
 
@@ -241,13 +252,21 @@ public class Host : MonoBehaviour
 
   void Fire()
   {
-    var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-    go.transform.position = pos + Vector3.up * 3.6f + new Vector3(Mathf.Sin(face * Mathf.Deg2Rad), 0, Mathf.Cos(face * Mathf.Deg2Rad)) * 1.4f;
-    go.transform.localScale = Vector3.one * 0.9f;
-    go.GetComponent<MeshRenderer>().sharedMaterial = Rooms.Mat(Rooms.Hex("#f2d98a"), true, 2.2f);
-    Destroy(go.GetComponent<Collider>());
-    Vector3 to = (player.pos + Vector3.up * 3.4f) - go.transform.position;
-    shots.Add(new Shot { go = go, v = to.normalized * 44f, t = 1.8f });
+    // The sentinel fans: three slow, heavy shells instead of one fast ball.
+    int n = kind == Kind.Sentinel ? 3 : 1;
+    float spd = kind == Kind.Sentinel ? 34f : 44f;
+    for (int i = 0; i < n; i++)
+    {
+      float spread = n > 1 ? (i - 1) * 0.14f : 0f;
+      float ang = face * Mathf.Deg2Rad + spread;
+      var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+      go.transform.position = pos + Vector3.up * 3.6f + new Vector3(Mathf.Sin(ang), 0, Mathf.Cos(ang)) * 1.4f;
+      go.transform.localScale = Vector3.one * (n > 1 ? 1.05f : 0.9f);
+      go.GetComponent<MeshRenderer>().sharedMaterial = Rooms.Mat(Rooms.Hex("#f2d98a"), true, 2.2f);
+      Destroy(go.GetComponent<Collider>());
+      Vector3 to = (player.pos + Vector3.up * 3.4f) - go.transform.position;
+      shots.Add(new Shot { go = go, v = to.normalized * spd, t = 1.8f });
+    }
   }
 
   public void Damage(int n, bool daisy)
