@@ -541,6 +541,8 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
     zones,
     gaps: ctx.gaps,
     outdoor,
+    // The odd room comes dressed in gold: richer drops, and a trophy.
+    gilded: !isBoss && rng.range(0, 1) < 0.08,
     name: outdoor
       ? 'THE ROOFTOP'
       : isBoss

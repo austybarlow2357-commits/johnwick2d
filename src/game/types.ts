@@ -293,6 +293,8 @@ export interface Room {
   gaps: { x: number; y: number; vertical: boolean; width: number }[];
   /** Rooftops: open sky, no perimeter wall. */
   outdoor: boolean;
+  /** Gilded rooms: rare, and everything they drop is worth more. */
+  gilded: boolean;
 }
 
 export interface WeaponDef {

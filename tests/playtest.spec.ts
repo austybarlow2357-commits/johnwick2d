@@ -1078,3 +1078,24 @@ test('S copies the seed link from the title', async ({ page }) => {
   expect(res.t, 'the confirmation is on screen').toBeGreaterThan(0);
   expect(res.state, 'and the title stays put').toBe('title');
 });
+
+test('the gold room is rare, gilded, and pays a trophy', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    // Walk the rooms until one comes dressed in gold; 8% a room, so 120
+    // tries miss it about once in twenty thousand.
+    for (let i = 0; i < 120; i++) {
+      g.roomIndex = i;
+      g.newRoom(true);
+      if (g.room.gilded) return { found: i, ach: [...g.ach] };
+    }
+    return { found: -1, ach: [...g.ach] };
+  });
+  expect(res.found, 'a gilded room turns up').toBeGreaterThanOrEqual(0);
+  expect(res.ach, 'and the arena remembers it').toContain('gilded');
+});

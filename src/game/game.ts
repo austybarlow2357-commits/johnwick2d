@@ -71,6 +71,7 @@ const ACHIEVEMENTS = [
   { id: 'kills-500', name: 'FIVE HUNDRED', sub: 'five hundred career kills' },
   { id: 'kata-10', name: 'GUN KATA ×10', sub: 'ten in one breath' },
   { id: 'regular', name: 'A REGULAR', sub: 'ten runs at the Continental' },
+  { id: 'gilded', name: 'THE GOLD ROOM', sub: 'everything it holds is worth more' },
 ];
 
 /** Each boss wears his own suit. */
@@ -351,6 +352,7 @@ export class Game {
     const r = this.room;
     // Each biome gets its own key and tempo: the score travels with him.
     this.audio.setBiome(r.biome.id);
+    if (r.gilded) this.unlock('gilded');
     this.decals = new DecalLayer(r.w, r.h, (this.seed + this.roomIndex * 31) >>> 0);
     this.camera.setRoom(r.w, r.h);
     this.player.x = r.w / 2;
@@ -376,7 +378,7 @@ export class Game {
     if (!quiet) {
       this.banner = {
         title: r.isBoss ? `FLOOR ${r.floor}` : `ROOM ${this.roomIndex + 1}`,
-        sub: r.name,
+        sub: r.name + (r.gilded ? '  ·  GILDED' : ''),
         t: 2.4,
         max: 2.4,
       };
@@ -2107,11 +2109,13 @@ export class Game {
     }
 
     // Drops: everything a man was carrying goes down where he fell — no
-    // end-of-room dump, the floor is stocked kill by kill.
-    if (Math.random() < (e.isBoss ? 1 : 0.4)) this.dropPickup(e.x, e.y, 'ammo');
-    if (Math.random() < (e.isBoss ? 1 : 0.09)) this.dropPickup(e.x, e.y, 'health');
+    // end-of-room dump, the floor is stocked kill by kill. Gilded rooms pay
+    // richer: the dead leave more behind.
+    const dm = this.room.gilded ? 2.2 : 1;
+    if (Math.random() < (e.isBoss ? 1 : 0.4 * dm)) this.dropPickup(e.x, e.y, 'ammo');
+    if (Math.random() < (e.isBoss ? 1 : 0.09 * dm)) this.dropPickup(e.x, e.y, 'health');
     // The Continental's little bottle: rare on the floor, guaranteed on a boss.
-    if (Math.random() < (e.isBoss ? 1 : 0.05)) this.dropPickup(e.x, e.y, 'tonic');
+    if (Math.random() < (e.isBoss ? 1 : 0.05 * dm)) this.dropPickup(e.x, e.y, 'tonic');
     if (e.kind === 'ronin') {
       // The blade is his whole business. It goes down with him, and it goes.
       this.dropPickup(e.x, e.y, 'katana');
@@ -2587,6 +2591,11 @@ export class Game {
       this.audio.clear();
       this.grade = { letter: this.gradeForRoom(), t: 3 };
       this.banner = { title: 'ROOM CLEAR', sub: this.room.name, t: 1.6, max: 1.6 };
+      if (r.gilded) {
+        // The gilded rooms pay a bonus on top of the richer drops.
+        this.score += 150;
+        this.fx.text(this.player.x, this.player.y - 50, 'GILDED  +150', '#f2d98a', 18);
+      }
       if (r.damageTaken === 0) this.unlock('flawless');
       if (this.diffIndex === 0) this.unlock('professional');
       // Top up mags between rooms.
@@ -3463,6 +3472,14 @@ export class Game {
 
   private drawScreenFx(ctx: CanvasRenderingContext2D) {
     const r = this.room;
+    if (r.gilded) {
+      // Gold dust in the air: the room is dressed, and it pays for it.
+      ctx.save();
+      ctx.globalAlpha = 0.05;
+      ctx.fillStyle = '#e8b54a';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+      ctx.restore();
+    }
     if (r.biome.rain) {
       ctx.save();
       ctx.globalAlpha = 0.22;
