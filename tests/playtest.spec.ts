@@ -1062,6 +1062,22 @@ test('the trophy shelf opens from the title and closes on a key', async ({ page 
   await expect
     .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
     .toBe('title');
+
+  // And from the pause screen: it opens there, and closes back onto it.
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => (window as any).__game.state === 'playing');
+  await page.keyboard.press('KeyP');
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
+    .toBe('paused');
+  await page.keyboard.press('KeyT');
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
+    .toBe('trophies');
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
+    .toBe('paused');
 });
 
 test('S copies the seed link from the title', async ({ page }) => {
@@ -1121,6 +1137,8 @@ test('the game-over screen leads home, by key and by tap', async ({ browser }) =
     .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 5000 })
     .toBe('gameover');
   await page.waitForTimeout(1000);
+  const drift = await page.evaluate(() => (window as any).__game.goDriftT);
+  expect(drift, 'the camera circles the fallen suit').toBeGreaterThan(0);
 
   // ESC is the way home.
   await page.keyboard.press('Escape');

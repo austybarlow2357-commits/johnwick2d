@@ -202,6 +202,10 @@ export class Game {
   private seedCopiedT = 0;
   /** The game-over link home: tap it (or press ESC) to return to the title. */
   private goTitleHit: { x: number; y: number; w: number; h: number } | null = null;
+  /** Where the trophy shelf was opened from, so closing it lands back there. */
+  private shelfFrom: 'title' | 'paused' = 'title';
+  /** Seconds of orbital pan over the fallen suit on the game-over screen. */
+  private goDriftT = 0;
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
   private fadeState = '';
@@ -344,6 +348,7 @@ export class Game {
     this.streakT = 0;
     this.tonicT = 0;
     this.gameOverT = 0;
+    this.goDriftT = 0;
     this.newRoom(quiet);
     if (!quiet) this.state = 'playing';
   }
@@ -482,6 +487,7 @@ export class Game {
     // The shelf: T opens it, or a tap on the footer line under the buttons.
     if (this.input.wasPressed('KeyT')) {
       this.audio.ui();
+      this.shelfFrom = 'title';
       this.state = 'trophies';
       return;
     }
@@ -627,6 +633,13 @@ export class Game {
 
   private updatePaused(dt: number) {
     this.camera.update(dt, { x: this.player.x, y: this.player.y });
+    // The shelf from the pause screen too: T opens it, closing lands back here.
+    if (this.input.wasPressed('KeyT')) {
+      this.audio.ui();
+      this.shelfFrom = 'paused';
+      this.state = 'trophies';
+      return;
+    }
     if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyP') || this.input.btnPressed('pause')) {
       this.state = 'playing';
       this.audio.ui();
@@ -639,7 +652,14 @@ export class Game {
 
   private updateGameOver(dt: number) {
     this.gameOverT += dt;
-    this.camera.update(dt, { x: this.player.x, y: this.player.y });
+    // The camera walks a slow circle around the fallen suit: the room keeps
+    // breathing while the screen reads.
+    this.goDriftT += dt;
+    const dr = 9;
+    this.camera.update(dt, {
+      x: this.player.x + Math.cos(this.goDriftT * 0.22) * dr,
+      y: this.player.y + Math.sin(this.goDriftT * 0.22) * dr,
+    });
     this.fx.update(dt);
     if (this.gameOverT > 0.8) {
       // Home, or again: ESC and the tapped link go to the Continental.
@@ -667,7 +687,7 @@ export class Game {
   private updateTrophies(_dt: number) {
     if (this.input.anyPressed() || this.input.tapped) {
       this.audio.ui();
-      this.state = 'title';
+      this.state = this.shelfFrom;
     }
   }
 
@@ -2554,6 +2574,7 @@ export class Game {
         // moving, then the screen.
         this.state = 'dying';
         this.dyingT = 1.15;
+        this.goDriftT = 0;
         this.slowT = 1;
         this.slowScale = 0.3;
         this.camera.addPunch(0.15);
