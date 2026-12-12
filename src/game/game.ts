@@ -476,7 +476,7 @@ export class Game {
     const dt = rawDt;
 
     // Global keys that work in every state.
-    if (this.input.consumePressed('KeyM')) {
+    if (this.input.consumePressed('KeyM') || this.input.consumeBtn('mute')) {
       this.muted = !this.muted;
       this.audio.setMuted(this.muted);
     }

@@ -777,6 +777,23 @@ test('touch controls: stick moves, right half aims and fires, DASH button dashes
   const dashed = await page.evaluate(() => (window.__game as any).player.dashT > 0);
   await touch('touchEnd', 0, 0);
   expect(dashed).toBe(true);
+
+  // The on-screen MUTE button mutes, and unmutes again.
+  const mute = await page.evaluate(() => {
+    const m = (window.__game as any).input.touchButtons().find((b: { id: string }) => b.id === 'mute');
+    return { x: m.x, y: m.y };
+  });
+  await touch('touchStart', mute.x, mute.y);
+  await page.waitForTimeout(120);
+  const muted1 = await page.evaluate(() => (window.__game as any).muted);
+  await touch('touchEnd', 0, 0);
+  await page.waitForTimeout(120);
+  await touch('touchStart', mute.x, mute.y);
+  await page.waitForTimeout(120);
+  const muted2 = await page.evaluate(() => (window.__game as any).muted);
+  await touch('touchEnd', 0, 0);
+  expect(muted1).toBe(true);
+  expect(muted2).toBe(false);
   await ctx.close();
 });
 

@@ -196,6 +196,15 @@ export class Input {
     return true;
   }
 
+  /** Consume a touch-button press too, so one-shot buttons work by touch. */
+  consumeBtn(b: Btn): boolean {
+    if (this.touchBtnEdge.has(b)) {
+      this.touchBtnEdge.delete(b);
+      return true;
+    }
+    return false;
+  }
+
   /** Movement axis, normalized. WASD/arrows, or the touch stick, or left stick. */
   moveAxis(): { x: number; y: number } {
     let x = 0;
@@ -342,6 +351,7 @@ export class Input {
       ['reload', 'RLD'],
       ['swap', 'SWAP'],
       ['pickup', 'PICK'],
+      ['mute', 'MUTE'],
       ['pause', 'II'],
     ];
     return defs.map(([id, label], i) => ({ id, label, x: w - 52 - i * 62, y: h - 150, r: 25 }));
