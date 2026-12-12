@@ -158,6 +158,8 @@ export class SnipeJob {
   private comboT = 0;
   /** Espresso seconds left on the tracker's hands. */
   private espressoT = 0;
+  /** The cup-served toast, seconds. */
+  private espressoToast = 0;
   bestCombo = 0;
 
   // --- waves ------------------------------------------------------------------------
@@ -753,6 +755,7 @@ export class SnipeJob {
 
     if (this.boltT > 0) this.boltT -= dt;
     if (this.espressoT > 0) this.espressoT = Math.max(0, this.espressoT - dt);
+    if (this.espressoToast > 0) this.espressoToast = Math.max(0, this.espressoToast - dt);
     if (this.reloadT > 0) {
       this.reloadT -= dt;
       if (this.reloadT <= 0) {
@@ -832,7 +835,7 @@ export class SnipeJob {
 
   private shoot() {
     this.mag--;
-    if (this.espressoT > 0) this.espressoT += 10;
+    if (this.espressoT > 0) this.espressoT = Math.min(this.espressoT + 10, 24);
     this.boltT = this.espressoT > 0 ? BOLT_FAST : BOLT_T;
     this.recoil = 1;
     this.shake = Math.max(this.shake, 3.4);
@@ -1158,6 +1161,9 @@ export class SnipeJob {
       this.interT += dt;
       if (this.interT > 1.6) {
         this.interT = 0;
+        // The room owes you a cup: every cleared wave serves an espresso.
+        this.espressoT = Math.min(this.espressoT + 12, 24);
+        this.espressoToast = 2.4;
         if (this.waveIndex + 1 < WAVES.length) this.startWave(this.waveIndex + 1);
         else {
           this.phase = 'done';
@@ -1364,6 +1370,12 @@ export class SnipeJob {
     }
     if (this.espressoT > 0) {
       this.text(ctx, `THE ESPRESSO  fast hands  ${Math.ceil(this.espressoT)}s`, vw / 2, vh - 68, { size: 11, color: '#8fd6e6', align: 'center', spacing: '2px' });
+    }
+    if (this.espressoToast > 0) {
+      this.text(ctx, 'THE ESPRESSO — a cup, for clearing the room', vw / 2, vh * 0.42, {
+        size: 15, color: '#8fd6e6', align: 'center', spacing: '3px',
+        alpha: clamp(this.espressoToast / 0.6, 0, 1),
+      });
     }
     this.text(ctx, 'DAISY IS INSIDE', 26, vh - 24, { size: 10, color: '#ff9ab8', spacing: '2px', alpha: 0.75 });
     this.text(ctx, 'ESC — BACK TO THE LOBBY', vw - 26, vh - 24, { size: 10, color: '#6b6f7d', align: 'right', spacing: '2px' });

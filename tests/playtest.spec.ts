@@ -1763,12 +1763,23 @@ test('the espresso buys fast hands', async ({ page }) => {
     s.boltT = 0;
     s.shoot();
     const slowBolt = s.boltT;
+    // And the room serves the cup: clearing a wave delivers an espresso.
+    s.espressoT = 0;
+    s.espressoToast = 0;
+    s.enemies.forEach((e: any) => { e.alive = false; });
+    s.queue.length = 0;
+    s.interT = 0;
+    s.updateWaves(2.0);
+    const served = s.espressoT;
+    const toasted = s.espressoToast;
     g.snipe = null;
     g.state = 'playing';
     g.showJob3D(false);
-    return { fastBolt, slowBolt };
+    return { fastBolt, slowBolt, served, toasted };
   });
   expect(job.fastBolt, 'the espresso cycles the bolt faster').toBeLessThan(job.slowBolt);
+  expect(job.served, 'and the room serves a cup for the cleared wave').toBeGreaterThanOrEqual(11);
+  expect(job.toasted, 'the cup announces itself').toBeGreaterThan(0);
 });
 
 test('the suit holds one half-breath when the hit would kill', async ({ page }) => {
