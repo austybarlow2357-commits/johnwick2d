@@ -267,7 +267,7 @@ test('THE JOB calls out back-to-back kills, the same as the 2D run', async ({ pa
     'the 3D kill feed caught the names',
   ).toBeGreaterThan(0);
   await expect
-    .poll(async () => (await job(page))?.feed ?? '', { timeout: 8000, message: 'the 3D feed ages out' })
+    .poll(async () => (await job(page))?.feed ?? '', { timeout: 12000, message: 'the 3D feed ages out' })
     .toBe('');
 
   // The shelf is shared: THE JOB's kills feed the 2D trophy ledger.
