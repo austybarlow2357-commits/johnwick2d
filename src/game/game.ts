@@ -74,6 +74,7 @@ const ACHIEVEMENTS = [
   { id: 'gilded', name: 'THE GOLD ROOM', sub: 'everything it holds is worth more' },
   { id: 'venice', name: 'THE DOWRY', sub: 'venice, and its snow' },
   { id: 'parry', name: 'THE PARRY', sub: 'the blade answers lead' },
+  { id: 'holds', name: 'THE SUIT HOLDS', sub: 'one half-breath left' },
 ];
 
 /** Each boss wears his own suit. */
@@ -168,6 +169,10 @@ export class Game {
   comboT = 0;
   /** Shots the blade has knocked aside this run. */
   parries = 0;
+  /** The suit holds: one hit that would kill leaves you at 1 instead. */
+  saves = 1;
+  /** The one marker is owed once per run, however many it drops. */
+  usedMarker = false;
   bestCombo = 0;
   markers = 1;
   roomsCleared = 0;
@@ -348,6 +353,8 @@ export class Game {
     this.kills = 0;
     this.combo = 0;
     this.parries = 0;
+    this.saves = 1;
+    this.usedMarker = false;
     this.comboT = 0;
     this.bestCombo = 0;
     this.roomsCleared = 0;
@@ -2869,6 +2876,18 @@ export class Game {
   private hurtPlayer(dmg: number, dir: number) {
     const p = this.player;
     if (p.iFrames > 0 || p.dashT > 0 || !p.alive) return;
+    // The suit holds at half a breath: a hit that would kill leaves one.
+    if (p.hp - dmg <= 0 && this.saves > 0) {
+      this.saves--;
+      p.hp = 1;
+      p.iFrames = 1.2;
+      this.unlock('holds');
+      this.fx.ring(p.x, p.y, 54, 'rgba(232,181,74,0.85)', 0.5);
+      this.fx.text(p.x, p.y - 44, 'THE SUIT HOLDS', '#f2d98a', 17);
+      this.fx.text(p.x, p.y - 66, 'one half-breath left', '#c9c6bd', 12);
+      this.audio.hurt();
+      return;
+    }
     p.hp -= dmg;
     p.iFrames = 0.75 * this.mods.iframes;
     p.hitFlash = 1;
@@ -2881,7 +2900,8 @@ export class Game {
     this.decals?.blood(p.x, p.y, 0.5, dir);
     this.hitStop = Math.max(this.hitStop, 0.06);
     if (p.hp <= 0) {
-      if (this.markers > 0) {
+      if (this.markers > 0 && !this.usedMarker) {
+        this.usedMarker = true;
         this.markers--;
         p.hp = p.maxHp * 0.6;
         p.iFrames = 2.2;

@@ -94,6 +94,7 @@ async function tick(page: Page, i: number) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     const live = (g.enemies ?? []).filter((e: { alive: boolean }) => e.alive);
     let best = null as null | { x: number; y: number; d: number; boss: boolean; kind: string };
     for (const e of live) {
@@ -352,6 +353,7 @@ test('corpses fall along the shot, and the search AI finds a hiding player', asy
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     const out: { kind: string; fallDir: number; shot: number }[] = [];
     const kinds = ['gunner', 'shotgunner', 'flanker', 'brute'];
     for (let i = 0; i < 4; i++) {
@@ -376,6 +378,7 @@ test('corpses fall along the shot, and the search AI finds a hiding player', asy
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     p.x = 220;
     p.y = 220;
     g.spawnEnemyFor('gunner', g.room.w - 240, g.room.h - 240, 0);
@@ -593,6 +596,7 @@ test('gunfire through a wall alerts once: walk to it, look around, fight on sigh
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     g.enemies.length = 0;
 
@@ -789,6 +793,7 @@ test('a harder difficulty pays more: the score multiplier follows the risk', asy
       g.score = 0;
       g.enemies.length = 0;
       const p = g.player;
+    p.iFrames = 0;
       g.spawnEnemyFor('gunner', p.x + 150, p.y, Math.PI);
       const e = g.enemies[g.enemies.length - 1];
       g.damageEnemy(e, 99999, 0);
@@ -815,6 +820,7 @@ test('back-to-back kills announce themselves: the multi-kill streak calls out', 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     // A gunner one tile away in EVERY direction: the player's aim is fixed,
     // so a spawn only works if it lands in front, and which direction that
@@ -986,6 +992,7 @@ test('the sentinel holds his ground and fans heavy shells', async ({ page }) => 
     const g: any = window.__game;
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const p = g.player;
+    p.iFrames = 0;
 
     // Stand him at his preferred range, dead ahead, in plain sight — using
     // the live positions, so the clamp cannot quietly move us.
@@ -1466,6 +1473,7 @@ test('enemy guns bark softer: lead lands at 72%, swords stay honest', async ({ p
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     const out: Record<string, { dmg: number; base: number }> = {};
     const fire = (kind: string) => {
       g.spawnEnemyFor(kind, p.x + 220, p.y, Math.PI);
@@ -1494,6 +1502,7 @@ test('the Cleaner leaves a marker on the floor, and it buys a way back', async (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     g.markers = 0;
     g.spawnEnemyFor('boss', p.x + 240, p.y, Math.PI);
     const e = g.enemies[g.enemies.length - 1];
@@ -1525,6 +1534,7 @@ test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     // The Ronin's blade, collected the way the floor gives it.
     g.collect({ kind: 'katana', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150 });
     const blade = p.weapons.find((w: any) => w.def.blade);
@@ -1593,6 +1603,7 @@ test('the blade answers lead: a swing parries the shot', async ({ page }) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     g.collect({ kind: 'katana', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150 });
     const blade = p.weapons.find((w: any) => w.def.blade);
     p.slot = p.weapons.indexOf(blade);
@@ -1629,6 +1640,7 @@ test('the belt takes a sidearm after the blade', async ({ page }) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     const p = g.player;
+    p.iFrames = 0;
     g.collect({ kind: 'katana', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150 });
     const blade = p.weapons.find((w: any) => w.def.blade);
     p.slot = p.weapons.indexOf(blade);
@@ -1649,6 +1661,32 @@ test('the belt takes a sidearm after the blade', async ({ page }) => {
   expect(res.katana, 'the blade is already on the belt').toBe(true);
   expect(res.held, 'the dead left a sidearm and the belt took it').toBe(true);
   expect(res.slots, 'the blade rides beside two guns').toBe(3);
+});
+
+test('the suit holds one half-breath when the hit would kill', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    p.iFrames = 0;
+    g.hurtPlayer(40, 0);
+    p.iFrames = 0;
+    g.hurtPlayer(40, 0);
+    p.iFrames = 0;
+    g.hurtPlayer(40, 0);
+    const first = { hp: p.hp, saves: g.saves, alive: p.hp > 0 };
+    p.iFrames = 0;
+    g.markers = 0;
+    g.hurtPlayer(40, 0);
+    return { first, second: { hp: p.hp, saves: g.saves, alive: p.hp > 0 } };
+  });
+  expect(res.first.hp, 'the third hit would have killed').toBe(1);
+  expect(res.first.saves, 'the save is spent').toBe(0);
+  expect(res.first.alive, 'he lives').toBe(true);
+  expect(res.second.alive, 'the next kill-hit is a kill').toBe(false);
 });
 
 test('the kill feed keeps a ledger of the names that fell', async ({ page }) => {
