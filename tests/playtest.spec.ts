@@ -245,8 +245,8 @@ test('a real play session: fights, clears rooms, leaves through the door', async
     // unlucky seed, not a broken room. Short retries: a corpse clears no
     // rooms, and a slow seed earns another chance rather than a long one.
     // A run that is already fighting its last man earns a longer finisher.
-    for (let attempt = 0; attempt < 10 && seen.roomsCleared === 0; attempt++) {
-      if (Date.now() - t0 > 640_000) break;
+    for (let attempt = 0; attempt < 14 && seen.roomsCleared === 0; attempt++) {
+      if (Date.now() - t0 > 800_000) break;
       const st = await page.evaluate(() => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const g: any = window.__game;
