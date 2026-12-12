@@ -2857,7 +2857,14 @@ export class Game {
       this.roomsCleared++;
       this.audio.clear();
       this.grade = { letter: this.gradeForRoom(), t: 3 };
-      this.banner = { title: 'ROOM CLEAR', sub: this.room.name, t: 1.6, max: 1.6 };
+      // The clear line names the room AND the time: the clock you just
+      // watched becomes the trophy you read.
+      const ct = Math.floor(r.time);
+      this.banner = {
+        title: 'ROOM CLEAR',
+        sub: `${this.room.name}  ·  ${Math.floor(ct / 60)}:${String(ct % 60).padStart(2, '0')}`,
+        t: 1.6, max: 1.6,
+      };
       if (r.gilded) {
         // The gilded rooms pay a bonus on top of the richer drops.
         this.score += 150;

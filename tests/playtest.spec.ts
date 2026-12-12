@@ -1484,6 +1484,31 @@ test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', 
   expect(kind, 'the left hand answers with a sweep').toBe('sweep');
 });
 
+test('ROOM CLEAR names the room and the time it took', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    // A cleared room with a known clock: the banner must say both.
+    g.room.time = 94.5;
+    g.room.waves = [{ spawns: [], delay: 1 }];
+    g.room.wavesSpawned = 1;
+    g.room.cleared = false;
+    g.room.clearT = 0;
+    g.enemies.forEach((o: any) => { o.alive = false; });
+    g.room.pendingSpawns = [];
+    g.checkRoomClear(0.016);
+    const b = g.banner;
+    return { title: b?.title ?? '', sub: b?.sub ?? '' };
+  });
+  console.log('CLEAR DIAG', JSON.stringify(res));
+  expect(res.title, 'the clear line is the clear line').toBe('ROOM CLEAR');
+  expect(res.sub, 'and the sub-line names the room with its time').toMatch(/1:34/);
+});
+
 test('the room clock counts how long the room has been his problem', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
