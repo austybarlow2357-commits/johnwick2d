@@ -1085,11 +1085,11 @@ test('the city sounds different in every biome', async ({ page }) => {
 
   // Venice is the fifth city: up a fifth, slow, and cold.
   await bed('venice');
-  const vn = await bed('venice');
-  expect(vn.id).toBe('venice');
-  // Snow muffles: the bed sinks under the canals' room tone.
-  expect(vn.type).toBe('lowpass');
-  expect(vn.freq).toBeLessThan(300);
+  // Snow muffles: the bed sinks under the canals' room tone. The filter eases
+  // toward its new stop, so wait for the glide instead of reading it mid-move.
+  await expect.poll(async () => (await bed('venice')).freq, { timeout: 4000 }).toBeLessThan(300);
+  expect((await bed('venice')).id).toBe('venice');
+  expect((await bed('venice')).type).toBe('lowpass');
 });
 
 test('the fifth hotel is Venice, and it snows', async ({ page }) => {
@@ -1110,6 +1110,7 @@ test('the fifth hotel is Venice, and it snows', async ({ page }) => {
       weather: r.biome.weather ?? null,
       names: r.biome.name,
       trophy: g.ach.has('venice'),
+      slow: (g.spawnEnemyFor('rusher', r.w / 2 + 120, r.h / 2, Math.PI), g.enemies[g.enemies.length - 1].slowMul),
     };
   });
   expect(cycle.floor).toBe(5);
@@ -1117,6 +1118,15 @@ test('the fifth hotel is Venice, and it snows', async ({ page }) => {
   expect(cycle.weather).toBe('snow');
   expect(cycle.names).toContain('VENICE');
   expect(cycle.trophy, 'reaching Venice wins THE DOWRY').toBe(true);
+  // Snow is a tax on the legs: the hosts come in slow.
+  expect(cycle.slow, 'snow slows the hosts').toBe(0.88);
+
+  // And the suit writes: walking in the snow leaves footprints behind.
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(1200);
+  await page.keyboard.up('KeyW');
+  const steps = await page.evaluate(() => (window as any).__game.decals.steps);
+  expect(steps, 'snow keeps the footprints').toBeGreaterThan(0);
 });
 
 test('the job snows when the run snows', async ({ page }) => {

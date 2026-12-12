@@ -139,6 +139,8 @@ export interface Enemy {
   stuckT: number;
   stuckX: number;
   stuckY: number;
+  /** The weather tax on his legs: 0.88 in the snow, 1 everywhere else. */
+  slowMul: number;
 }
 
 export interface Bullet {

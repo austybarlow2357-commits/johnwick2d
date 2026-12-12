@@ -11,6 +11,7 @@ export class DecalLayer {
   h: number;
   private rng: RNG;
   bloodCount = 0;
+  steps = 0;
   painted = false;
 
   constructor(w: number, h: number, seed: number) {
@@ -30,6 +31,7 @@ export class DecalLayer {
     this.canvas.height = Math.ceil(h);
     this.rng = new RNG(seed ^ 0x51ed);
     this.bloodCount = 0;
+    this.steps = 0;
     this.ctx.clearRect(0, 0, this.w, this.h);
   }
 
@@ -62,6 +64,27 @@ export class DecalLayer {
     ctx.fillStyle = '#4d0a12';
     ctx.beginPath();
     ctx.ellipse(x, y, base * 0.5, base * 0.42, rng.range(0, 6.28), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** A footprint pressed into snow: a cool dimple, not a stain. */
+  step(x: number, y: number, dir: number) {
+    const ctx = this.ctx;
+    this.painted = true;
+    this.steps++;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(dir);
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = '#5a6478';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7.5, 4.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // The heel: a second, lighter press behind the toe.
+    ctx.globalAlpha = 0.1;
+    ctx.beginPath();
+    ctx.ellipse(-9, 0, 4.2, 3.4, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }

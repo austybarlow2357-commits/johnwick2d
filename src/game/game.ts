@@ -110,6 +110,9 @@ export class Game {
   audio = new Audio();
   fx = new FX();
   decals: DecalLayer | null = null;
+  /** Footprint cadence in the snow: distance walked and which foot next. */
+  footDist = 0;
+  footSide = 1;
   /** The dash-echo clock: the suit leaves ghosts behind it. */
   private dashGhostT = 0;
   /** The wraith's veil clock: the blink leaves a pale echo behind it. */
@@ -381,6 +384,8 @@ export class Game {
     if (r.gilded) this.unlock('gilded');
     if (r.biome.id === 'venice') this.unlock('venice');
     this.decals = new DecalLayer(r.w, r.h, (this.seed + this.roomIndex * 31) >>> 0);
+    this.footDist = 0;
+    this.footSide = 1;
     this.camera.setRoom(r.w, r.h);
     this.player.x = r.w / 2;
     this.player.y = r.h / 2;
@@ -1115,6 +1120,23 @@ export class Game {
     if (moving && p.dashT <= 0) {
       p.walkPhase += dt * (crouching ? 8 : 14);
       p.face = dampAngle(p.face, Math.atan2(move.y, move.x), 14, dt);
+      // Footprints in the snow: the suit writes where it has been, and
+      // crouching writes them half as often.
+      if (r.biome.weather === 'snow' && this.decals) {
+        this.footDist += Math.hypot(p.vx, p.vy) * dt;
+        const stride = crouching ? 60 : 30;
+        if (this.footDist > stride) {
+          this.footDist = 0;
+          this.footSide *= -1;
+          const dir = Math.atan2(p.vy, p.vx);
+          const off = this.footSide * 6;
+          this.decals?.step(
+            p.x + Math.cos(dir + Math.PI / 2) * off,
+            p.y + Math.sin(dir + Math.PI / 2) * off,
+            dir,
+          );
+        }
+      }
     } else {
       p.face = dampAngle(p.face, p.aim, 16, dt);
     }
@@ -1496,7 +1518,7 @@ export class Game {
       hitFlash: 0,
       suit,
       weapon: def.weapon,
-      speed: def.speed * (isBoss ? 1.1 : 0.94 + Math.random() * 0.16),
+      speed: def.speed * (isBoss ? 1.1 : 0.94 + Math.random() * 0.16) * (this.room.biome.weather === 'snow' ? 0.88 : 1),
       damage: def.damage * d.dmg,
       scoreVal: def.scoreVal,
       preferred: def.preferred,
@@ -1539,6 +1561,7 @@ export class Game {
       stuckT: 0,
       stuckX: x,
       stuckY: y,
+      slowMul: this.room.biome.weather === 'snow' ? 0.88 : 1,
     };
     // He comes in through the door: walk in first, then make himself known.
     if (door) {

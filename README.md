@@ -64,8 +64,9 @@ URL params: `?seed=ANYTHING` for a reproducible run, `?auto=1` to skip the title
 
 Rooms are generated from five symmetric layout templates. Clear a room, take what is
 lying in it, walk to the door. Five biomes cycle — **The New York Continental
-→ Osaka → Berlin → Paris → Venice** — each with its own weather (Venice gets snow),
-and every fifth room is a boss: **THE CLEANER**, who does not miss twice.
+→ Osaka → Berlin → Paris → Venice** — each with its own weather (Venice gets snow,
+and snow is slow going), and every fifth room is a boss: **THE CLEANER**, who does
+not miss twice.
 
 Eight enemy archetypes, each a puzzle:
 
