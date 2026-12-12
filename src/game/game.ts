@@ -1894,6 +1894,10 @@ export class Game {
           e.face = toP;
           this.audio.dash();
           this.fx.ring(e.x, e.y, 18, 'rgba(154,164,196,0.8)', 0.18);
+          if (this.room.biome.weather === 'snow') {
+            // The push-off kicks the snow up behind him.
+            this.fx.sparks(e.x - e.dashDirX * 10, e.y - e.dashDirY * 10, toP + Math.PI, 6, '#e8eefc', 0.7);
+          }
           this.fx.text(e.x, e.y - e.r * 3, '·', '#6a7386', 15);
           mvx = 0;
           mvy = 0;
@@ -1927,6 +1931,9 @@ export class Game {
           e.face = toP;
           this.audio.dash();
           this.fx.ring(e.x, e.y, 26, 'rgba(223,232,246,0.85)', 0.22);
+          if (this.room.biome.weather === 'snow') {
+            this.fx.sparks(e.x - e.dashDirX * 12, e.y - e.dashDirY * 12, toP + Math.PI, 7, '#e8eefc', 0.7);
+          }
           mvx = 0;
           mvy = 0;
         } else if (dToP > want * 1.15) {
