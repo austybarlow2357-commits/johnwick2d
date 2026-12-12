@@ -1085,7 +1085,11 @@ test('the city sounds different in every biome', async ({ page }) => {
 
   // Venice is the fifth city: up a fifth, slow, and cold.
   await bed('venice');
-  expect((await bed('venice')).id).toBe('venice');
+  const vn = await bed('venice');
+  expect(vn.id).toBe('venice');
+  // Snow muffles: the bed sinks under the canals' room tone.
+  expect(vn.type).toBe('lowpass');
+  expect(vn.freq).toBeLessThan(300);
 });
 
 test('the fifth hotel is Venice, and it snows', async ({ page }) => {
@@ -1113,6 +1117,27 @@ test('the fifth hotel is Venice, and it snows', async ({ page }) => {
   expect(cycle.weather).toBe('snow');
   expect(cycle.names).toContain('VENICE');
   expect(cycle.trophy, 'reaching Venice wins THE DOWRY').toBe(true);
+});
+
+test('the job snows when the run snows', async ({ page }) => {
+  await page.goto('/?mode=snipe');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'snipe');
+
+  const snow = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    // A venice floor: the diorama's rooms carry indoor snow.
+    g.roomIndex = 12;
+    g.startSnipe();
+    const views = g.snipe.roomViews;
+    return {
+      biomes: views.map((v: { group: any }, i: number) => g.snipe.rooms[i]?.biome?.id ?? null),
+      snowed: views.filter((v: any) => v.snow).length,
+    };
+  });
+  expect(snow.biomes[0]).toBe('venice');
+  expect(snow.snowed, 'every snow room snows indoors').toBe(3);
 });
 
 test('death is a beat of slow motion, not a cut', async ({ page }) => {

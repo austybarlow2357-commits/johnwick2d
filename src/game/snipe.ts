@@ -65,6 +65,8 @@ interface RoomView {
   doors: number[];
   lights: THREE.PointLight[];
   lightPhases: number[];
+  /** The weather inside: only snow rooms carry one. */
+  snow?: { pts: THREE.Points; vel: Float32Array; phase: Float32Array };
 }
 
 interface Tracer {
@@ -417,6 +419,29 @@ export class SnipeJob {
     view.lights.push(light);
     view.lightPhases.push(Math.random() * TAU);
 
+    // Snow rooms snow indoors too: the cutaway is open to the sky.
+    if (biome.weather === 'snow') {
+      const n = 140;
+      const pos = new Float32Array(n * 3);
+      const vel = new Float32Array(n);
+      const phase = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        pos[i * 3] = (Math.random() - 0.5) * (RW - 16);
+        pos[i * 3 + 1] = Math.random() * RH;
+        pos[i * 3 + 2] = (Math.random() - 0.5) * (RD - 16);
+        vel[i] = 26 + Math.random() * 40;
+        phase[i] = Math.random() * TAU;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const pts = new THREE.Points(
+        geo,
+        new THREE.PointsMaterial({ color: 0xe8eefc, size: 3.4, sizeAttenuation: true, transparent: true, opacity: 0.85, depthWrite: false }),
+      );
+      g.add(pts);
+      view.snow = { pts, vel, phase };
+    }
+
     this.roomViews.push(view);
   }
 
@@ -723,6 +748,7 @@ export class SnipeJob {
     this.updateEnemies(dt);
     this.updateDaisy(dt);
     this.updateWaves(dt);
+    this.updateSnow(dt);
 
     if (this.hp <= 0 && this.phase === 'play') {
       this.phase = 'over';
@@ -843,6 +869,24 @@ export class SnipeJob {
   private roomPos(room: number, u: number, d: number) {
     const v = this.roomViews[room];
     return { x: v.x0 + u * (v.x1 - v.x0), z: -(d) * RD };
+  }
+
+  /** Snow indoors: each flake falls on its own speed and sways on its own
+   * sine, and the top of the room hands it back down. */
+  private updateSnow(dt: number) {
+    const t = this.t;
+    for (const v of this.roomViews) {
+      const s = v.snow;
+      if (!s) continue;
+      const attr = s.pts.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < s.vel.length; i++) {
+        arr[i * 3 + 1] -= s.vel[i] * dt;
+        arr[i * 3] += Math.sin(t * 0.9 + s.phase[i]) * dt * 7;
+        if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = RH;
+      }
+      attr.needsUpdate = true;
+    }
   }
 
   private updateEnemies(dt: number) {

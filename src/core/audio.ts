@@ -379,6 +379,7 @@ export class Audio {
       osaka: ['bandpass', 1800, 0.075],     // rain hiss over the neon
       berlin: ['lowpass', 240, 0.07],       // concrete rumble
       paris: ['bandpass', 700, 0.045],      // street murmur
+      venice: ['lowpass', 260, 0.032],      // snow muffles the canals
     };
     const b = bed[id] ?? bed.continental;
     this.ambienceId = id;
