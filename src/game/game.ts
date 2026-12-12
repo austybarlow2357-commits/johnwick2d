@@ -193,6 +193,8 @@ export class Game {
   grade: { letter: string; t: number } | null = null;
   /** Multi-kill callout: DOUBLE KILL, TRIPLE KILL… */
   streak: { title: string; t: number; max: number } | null = null;
+  /** The kill feed: the last few names that fell, newest first. */
+  killFeed: { name: string; t: number }[] = [];
   private streakN = 0;
   private streakT = 0;
   /** THE TONIC: seconds of ×1.5 damage left on the clock. */
@@ -358,6 +360,7 @@ export class Game {
     this.grade = null;
     this.banner = null;
     this.streak = null;
+    this.killFeed.length = 0;
     this.streakN = 0;
     this.streakT = 0;
     this.tonicT = 0;
@@ -975,6 +978,11 @@ export class Game {
     if (this.streak) {
       this.streak.t -= dt;
       if (this.streak.t <= 0) this.streak = null;
+    }
+    // The kill feed ages out of the ledger, one name at a time.
+    for (let i = this.killFeed.length - 1; i >= 0; i--) {
+      this.killFeed[i].t -= dt;
+      if (this.killFeed[i].t <= 0) this.killFeed.splice(i, 1);
     }
 
     this.checkRoomClear(dt);
@@ -2307,6 +2315,10 @@ export class Game {
     if (this.combo >= 3) {
       this.fx.text(e.x, e.y - 48, `×${this.combo}`, '#ff7a5a', 20);
     }
+    // The kill feed: the last few names that fell, so the corner of the
+    // screen keeps a ledger of the room you are killing.
+    this.killFeed.unshift({ name: ENEMIES[e.kind].name, t: 3 });
+    if (this.killFeed.length > 3) this.killFeed.length = 3;
 
     // The floor remembers.
     this.decals?.blood(e.x, e.y, e.isBoss ? 3.4 : 1.1 + Math.random() * 0.7, dir);
@@ -4073,6 +4085,15 @@ export class Game {
           size: 10, color: '#ff8f6a', align: 'center', spacing: '3px',
         });
       }
+    }
+
+    // --- the kill feed: the last names that fell, on the right ---
+    if (this.killFeed.length > 0 && this.state === 'playing') {
+      this.killFeed.forEach((kf, i) => {
+        this.text(ctx, kf.name, this.vw - 26, 128 + i * 18, {
+          size: 11, color: i === 0 ? '#c9c6bd' : '#6b6f7d', align: 'right', spacing: '2px',
+        });
+      });
     }
 
     // --- bottom left: suit, markers, dash, focus ---

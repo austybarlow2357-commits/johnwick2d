@@ -1484,6 +1484,50 @@ test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', 
   expect(kind, 'the left hand answers with a sweep').toBe('sweep');
 });
 
+test('the kill feed keeps a ledger of the names that fell', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.enemies.forEach((o: any) => { o.alive = false; });
+    g.spawnEnemyFor('rusher', 200, 200, Math.PI);
+    const r1 = g.enemies[g.enemies.length - 1];
+    g.spawnEnemyFor('gunner', 300, 200, Math.PI);
+    const r2 = g.enemies[g.enemies.length - 1];
+    g.killEnemy(r1, 0);
+    g.killEnemy(r2, 0);
+    return g.killFeed.map((k: any) => k.name);
+  });
+  console.log('FEED DIAG', JSON.stringify(res));
+  expect(res, 'the newest name rides on top').toEqual(['GUNNER', 'RUSHER']);
+
+  // The ledger ages out: a feed older than three seconds is empty.
+  const aged = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.killFeed.forEach((k: any) => { k.t = 0.01; });
+    return g.killFeed.length;
+  });
+  expect(aged, 'and the names age out').toBe(2);
+
+  const faded = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const before = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    g.draw();
+    const after = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    let changed = 0;
+    for (let i = 0; i < after.length; i += 4) {
+      if (Math.abs(after[i] - before[i]) + Math.abs(after[i + 1] - before[i + 1]) + Math.abs(after[i + 2] - before[i + 2]) > 24) changed++;
+    }
+    return changed;
+  });
+  expect(faded, 'the feed paints the corner').toBeGreaterThan(60);
+});
+
 test('the room shows its wave ledger', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
