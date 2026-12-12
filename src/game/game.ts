@@ -2248,6 +2248,15 @@ export class Game {
     }
     e.hp -= d;
     e.hitFlash = 1;
+    // Floating damage number: how much HP this hit took off, in gold for guns
+    // and orange for the blade. Bigger numbers for bigger hits.
+    this.fx.text(
+      e.x + (Math.random() - 0.5) * 16,
+      e.y - e.r * 2.2,
+      String(Math.round(d)),
+      melee ? '#ff9a5a' : '#ffd36a',
+      d >= 60 ? 20 : 14,
+    );
     // Somebody is shooting: even the ones who never saw you turn around.
     e.spotT = 2.2;
     e.loseT = 0;

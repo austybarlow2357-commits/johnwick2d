@@ -1513,37 +1513,76 @@ test('the kill feed keeps a ledger of the names that fell', async ({ page }) => 
   });
   expect(aged, 'and the names age out').toBe(2);
 
-  // The ledger paints: with fresh names in it, the corner changes.
+  // The ledger paints: with the names in, the corner differs from without.
+  // Both draws happen in one evaluate so the frame loop cannot interfere.
   const painted = await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
-    g.killFeed.forEach((k: any) => { k.t = 3; });
-    const before = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    g.killFeed.length = 0;
+    g.killFeed.push({ name: 'GUNNER', t: 3 }, { name: 'RUSHER', t: 3 });
     g.draw();
-    const after = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    const withFeed = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    g.killFeed.length = 0;
+    g.draw();
+    const withoutFeed = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
     let changed = 0;
-    for (let i = 0; i < after.length; i += 4) {
-      if (Math.abs(after[i] - before[i]) + Math.abs(after[i + 1] - before[i + 1]) + Math.abs(after[i + 2] - before[i + 2]) > 24) changed++;
+    for (let i = 0; i < withFeed.length; i += 4) {
+      if (
+        Math.abs(withFeed[i] - withoutFeed[i]) +
+        Math.abs(withFeed[i + 1] - withoutFeed[i + 1]) +
+        Math.abs(withFeed[i + 2] - withoutFeed[i + 2]) > 24
+      ) changed++;
     }
     return changed;
   });
   expect(painted, 'the feed paints the corner').toBeGreaterThan(60);
+});
 
-  // And it fades: with the names gone, the same frame paints nothing new.
-  const faded = await page.evaluate(() => {
+test('hits float a damage number above the enemy', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
-    g.killFeed.length = 0;
-    const before = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
-    g.draw();
-    const after = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
-    let changed = 0;
-    for (let i = 0; i < after.length; i += 4) {
-      if (Math.abs(after[i] - before[i]) + Math.abs(after[i + 1] - before[i + 1]) + Math.abs(after[i + 2] - before[i + 2]) > 24) changed++;
-    }
-    return changed;
+    g.fx.texts.length = 0;
+    // Use a brute (130 HP) so a 42-damage hit does not kill it and queue the
+    // '+75' text on top of the damage number.
+    g.spawnEnemyFor('brute', 300, 300, Math.PI);
+    const e = g.enemies[g.enemies.length - 1];
+    const hpBefore = e.hp;
+    g.damageEnemy(e, 42, 0);
+    const dmg = g.fx.texts.find((t: any) => t.text === '42');
+    return {
+      found: !!dmg,
+      color: dmg?.color ?? '',
+      size: dmg?.size ?? 0,
+      hpBefore,
+      hpAfter: e.hp,
+      texts: g.fx.texts.map((t: any) => t.text),
+    };
   });
-  expect(faded, 'the ledger empties with the names').toBeLessThan(painted);
+  console.log('DMG DIAG', JSON.stringify(res));
+  expect(res.found, 'the hit floats a damage number').toBe(true);
+  expect(res.color, 'gun damage is gold').toBe('#ffd36a');
+  expect(res.size, 'a 42-damage hit is a small number').toBe(14);
+
+  // A big melee hit reads bigger and in the blade's orange.
+  const big = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.fx.texts.length = 0;
+    const e = g.enemies.find((o: any) => o.alive) ?? (() => {
+      g.spawnEnemyFor('brute', 400, 400, 0);
+      return g.enemies[g.enemies.length - 1];
+    })();
+    g.damageEnemy(e, 130, 0, true);
+    const dmg = g.fx.texts.find((t: any) => t.text === '130');
+    return { color: dmg?.color ?? '', size: dmg?.size ?? 0 };
+  });
+  expect(big.color, 'blade damage is orange').toBe('#ff9a5a');
+  expect(big.size, 'a 130-damage hit is a big number').toBe(20);
 });
 
 test('the room shows its wave ledger', async ({ page }) => {

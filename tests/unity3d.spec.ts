@@ -74,6 +74,11 @@ test('THE JOB boots in Unity and you can walk inside the building', async ({ pag
   await waitPhase(page, 'intro');
   await waitPhase(page, 'play');
 
+  // The first wave takes a moment to spawn; give it time.
+  await expect
+    .poll(async () => (await job(page))?.enemies ?? 0, { timeout: 15_000, message: 'the first wave spawns' })
+    .toBeGreaterThan(0);
+
   // The building is populated: hosts inside, and Daisy inside.
   const start = await job(page);
   expect(start.enemies, 'the first wave is in the rooms').toBeGreaterThan(0);
