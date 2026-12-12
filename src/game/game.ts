@@ -1534,6 +1534,9 @@ export class Game {
       dashDirX: 1,
       dashDirY: 0,
       dashCd: 1.6,
+      stuckT: 0,
+      stuckX: x,
+      stuckY: y,
     };
     // He comes in through the door: walk in first, then make himself known.
     if (door) {
@@ -1619,6 +1622,23 @@ export class Game {
     if (e.contactCd > 0) e.contactCd -= dt;
     if (e.barkCd > 0) e.barkCd -= dt;
     if (e.hearCd > 0) e.hearCd -= dt;
+
+    // Anti-stuck: two seconds pressed against the furniture earns a
+    // sidestep — the way a player would never accept being wedged.
+    const moved2 = dist2(e.x, e.y, e.stuckX, e.stuckY);
+    e.stuckX = e.x;
+    e.stuckY = e.y;
+    if (e.state === 'seek' || e.state === 'search') {
+      const slow = e.speed * dt * 0.35;
+      if (moved2 < slow * slow) e.stuckT += dt;
+      else e.stuckT = 0;
+      if (e.stuckT > 2.2) {
+        e.stuckT = 0;
+        const side = angleTo(e.x, e.y, p.x, p.y) + (Math.random() < 0.5 ? 1 : -1) * Math.PI * 0.5;
+        e.knockX += Math.cos(side) * 320;
+        e.knockY += Math.sin(side) * 320;
+      }
+    }
 
     // Knockback impulse.
     if (Math.abs(e.knockX) > 1 || Math.abs(e.knockY) > 1) {
@@ -4283,6 +4303,9 @@ export class Game {
       ctx.beginPath();
       ctx.arc(cx, cy, 1.6, 0, TAU);
       ctx.fill();
+      // The combo window rides the crosshair: a ring that unwinds while the
+      // kata is live. Gold while it is ordinary, orange once it is hot.
+      this.comboRing(ctx, cx, cy, gap + 12);
       ctx.restore();
     }
 
@@ -4415,8 +4438,23 @@ export class Game {
       ctx.moveTo(this.input.aimPX, this.input.aimPY - 4);
       ctx.lineTo(this.input.aimPX, this.input.aimPY + 4);
       ctx.stroke();
+      this.comboRing(ctx, this.input.aimPX, this.input.aimPY, 16);
       ctx.restore();
     }
+  }
+
+  /** The combo window as a ring: it unwinds around the crosshair while the
+   * kata is live, and turns orange once the chain is hot. */
+  private comboRing(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+    if (this.combo < 2 || this.comboT <= 0) return;
+    const frac = clamp(this.comboT / (2.5 * this.mods.comboWindow), 0, 1);
+    ctx.save();
+    ctx.strokeStyle = this.combo >= 6 ? 'rgba(255,122,90,0.9)' : 'rgba(232,181,74,0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + TAU * frac);
+    ctx.stroke();
+    ctx.restore();
   }
 
   private veil(ctx: CanvasRenderingContext2D, a: number) {

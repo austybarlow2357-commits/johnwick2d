@@ -134,6 +134,11 @@ export interface Enemy {
   dashDirX: number;
   dashDirY: number;
   dashCd: number;
+  /** Anti-stuck: where he stood last frame, and how long he has been
+   * pressed against the furniture. */
+  stuckT: number;
+  stuckX: number;
+  stuckY: number;
 }
 
 export interface Bullet {

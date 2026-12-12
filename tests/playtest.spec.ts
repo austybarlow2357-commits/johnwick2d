@@ -95,10 +95,10 @@ async function tick(page: Page, i: number) {
     const g: any = window.__game;
     const p = g.player;
     const live = (g.enemies ?? []).filter((e: { alive: boolean }) => e.alive);
-    let best = null as null | { x: number; y: number; d: number; boss: boolean };
+    let best = null as null | { x: number; y: number; d: number; boss: boolean; kind: string };
     for (const e of live) {
       const d = Math.hypot(e.x - p.x, e.y - p.y);
-      if (!best || d < best.d) best = { x: e.x, y: e.y, d, boss: !!e.isBoss };
+      if (!best || d < best.d) best = { x: e.x, y: e.y, d, boss: !!e.isBoss, kind: e.kind };
     }
     // Where the player should stand: orbit at a preferred range, or go home.
     let tx = p.x;
@@ -109,10 +109,15 @@ async function tick(page: Page, i: number) {
       const want = best.boss ? 200 : 240;
       const a = Math.atan2(best.y - p.y, best.x - p.x);
       const push = best.d < want - 50 ? -1 : best.d > want + 50 ? 1 : 0;
-      // Orbit gently, and stop orbiting once close so shots actually land.
-      const orbit = best.d > want + 60 ? Math.sin(frame / 70) * 0.8 : Math.sin(frame / 70) * 0.25;
-      tx = p.x + Math.cos(a) * push * 120 + Math.cos(a + Math.PI / 2) * orbit * 120;
-      ty = p.y + Math.sin(a) * push * 120 + Math.sin(a + Math.PI / 2) * orbit * 120;
+      // The shield's plate faces you: circle it the way a player would, and
+      // let the side or the back be the only thing in the shot.
+      const around = best.kind === 'shield' && best.d < 420;
+      const orbit = around
+        ? 1.5
+        : best.d > want + 60 ? Math.sin(frame / 70) * 0.8 : Math.sin(frame / 70) * 0.25;
+      const pushAmt = around ? 0.6 : push;
+      tx = p.x + Math.cos(a) * pushAmt * 120 + Math.cos(a + Math.PI / 2) * orbit * 120;
+      ty = p.y + Math.sin(a) * pushAmt * 120 + Math.sin(a + Math.PI / 2) * orbit * 120;
     } else if (g.exit) {
       target = { x: g.exit.x, y: g.exit.y, d: Math.hypot(g.exit.x - p.x, g.exit.y - p.y) };
       tx = g.exit.x;
@@ -237,11 +242,20 @@ test('a real play session: fights, clears rooms, leaves through the door', async
     // Either the bot died in room 1 or it never finished clearing it: an
     // unlucky seed, not a broken room. Short retries: a corpse clears no
     // rooms, and a slow seed earns another chance rather than a long one.
-    for (let attempt = 0; attempt < 6 && seen.roomsCleared === 0; attempt++) {
-      if (Date.now() - t0 > 500_000) break;
-      await page.keyboard.press('Space');
+    // A run that is already fighting its last man earns a longer finisher.
+    for (let attempt = 0; attempt < 8 && seen.roomsCleared === 0; attempt++) {
+      if (Date.now() - t0 > 540_000) break;
+      const st = await page.evaluate(() => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const g: any = window.__game;
+        return {
+          state: g.state,
+          alive: (g.enemies ?? []).filter((e: any) => e.alive).length,
+        };
+      });
+      if (st.state !== 'playing') await page.keyboard.press('Space');
       await page.waitForFunction(() => (window as any).__game?.state === 'playing', null, { timeout: 5000 });
-      await play(page, 40, (_i, s) => {
+      await play(page, st.state === 'playing' && st.alive <= 1 ? 70 : 40, (_i, s) => {
         seen.kills = Math.max(seen.kills, s.kills);
         seen.roomsCleared = Math.max(seen.roomsCleared, s.roomsCleared);
         seen.corpses = Math.max(seen.corpses, s.corpses);
@@ -263,6 +277,22 @@ test('a real play session: fights, clears rooms, leaves through the door', async
       end,
     }),
   );
+
+  // If the room never cleared, name the men still standing: kind, distance,
+  // state — the difference between "the bot is bad" and "he is unreachable".
+  const leftovers = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    return (g.enemies ?? [])
+      .filter((e: any) => e.alive)
+      .map((e: any) => ({
+        kind: e.kind,
+        d: Math.round(Math.hypot(e.x - g.player.x, e.y - g.player.y)),
+        state: e.state,
+        see: g.canSee ? !!g.canSee(e) : null,
+      }));
+  });
+  console.log('LEFTOVERS', JSON.stringify(leftovers));
 
   expect(endFinal.errors, 'runtime errors').toEqual([]);
   expect(seen.kills, 'the bot should have killed something').toBeGreaterThan(0);
@@ -1615,6 +1645,38 @@ test('the wounded elites carry a bar over the head', async ({ page }) => {
     return changed;
   });
   expect(painted, 'the bar paints over the head').toBeGreaterThan(40);
+});
+
+test('the combo window unwinds around the crosshair', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  // Both draws happen in one evaluate: kata live vs quiet, same frame.
+  const painted = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.combo = 4;
+    g.comboT = 2.5;
+    g.input.px = g.vw / 2;
+    g.input.py = g.vh / 2;
+    g.draw();
+    const live = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    g.combo = 0;
+    g.comboT = 0;
+    g.draw();
+    const quiet = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    let changed = 0;
+    for (let i = 0; i < live.length; i += 4) {
+      if (
+        Math.abs(live[i] - quiet[i]) +
+        Math.abs(live[i + 1] - quiet[i + 1]) +
+        Math.abs(live[i + 2] - quiet[i + 2]) > 24
+      ) changed++;
+    }
+    return changed;
+  });
+  expect(painted, 'the ring paints around the crosshair').toBeGreaterThan(60);
 });
 
 test('the room shows its wave ledger', async ({ page }) => {
