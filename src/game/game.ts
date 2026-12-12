@@ -790,6 +790,9 @@ export class Game {
     }
     this.camera.update(dt, { x: this.player.x, y: this.player.y });
     if (this.dyingT <= 0) {
+      // The room the suit fell in is the room the career keeps: deepest
+      // floor is decided here, while the floor is still this one.
+      this.careerDeepest = Math.max(this.careerDeepest, this.room.floor);
       this.state = 'gameover';
       this.gameOverT = 0;
       this.timeScale = 1;
@@ -1615,7 +1618,7 @@ export class Game {
             this.bullets.push({
               x: e.x + Math.cos(a) * e.r * 1.8, y: e.y + Math.sin(a) * e.r * 1.8,
               vx: Math.cos(a) * 620, vy: Math.sin(a) * 620,
-              r: 4, dmg: 16, life: 1.2, from: 'enemy', pierce: 0,
+              r: 4, dmg: 16 * 0.72, life: 1.2, from: 'enemy', pierce: 0,
               kind: 'coin', hitIds: [], trail: 0,
             });
           }
@@ -1989,12 +1992,15 @@ export class Game {
   private enemyFire(e: Enemy) {
     const p = this.player;
     const a0 = angleTo(e.x, e.y, p.x, p.y);
+    // Guns bark softer than they used to: lead got cheaper. Swords are not
+    // guns — Kane's steel and the Ronin's cut stay at full price.
+    const gun = (dmg: number, kind: Bullet['kind']) => (kind === 'sword' ? dmg : dmg * 0.72);
     const mk = (a: number, speed: number, dmg: number, kind: Bullet['kind'], r = 3, life = 0.9) => {
       this.bullets.push({
         x: e.x + Math.cos(a) * e.r * 1.7,
         y: e.y + Math.sin(a) * e.r * 1.7,
         vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
-        r, dmg, life, from: 'enemy', pierce: 0, kind, hitIds: [], trail: 0,
+        r, dmg: gun(dmg, kind), life, from: 'enemy', pierce: 0, kind, hitIds: [], trail: 0,
       });
     };
     switch (e.kind) {
@@ -2017,7 +2023,7 @@ export class Game {
           x: e.x + Math.cos(a0 + (i - 1.5) * 0.13) * e.r * 1.7,
           y: e.y + Math.sin(a0 + (i - 1.5) * 0.13) * e.r * 1.7,
           vx: Math.cos(a0 + (i - 1.5) * 0.13) * 560, vy: Math.sin(a0 + (i - 1.5) * 0.13) * 560,
-          r: 4, dmg: e.damage, life: 0.8, from: 'enemy', pierce: 0, kind: 'enemy', hitIds: [-1], trail: 0,
+          r: 4, dmg: e.damage * 0.72, life: 0.8, from: 'enemy', pierce: 0, kind: 'enemy', hitIds: [-1], trail: 0,
         });
         this.audio.shot('shotgun');
         this.camera.addShake(2);
@@ -2201,6 +2207,8 @@ export class Game {
     if (Math.random() < (e.isBoss ? 1 : 0.09 * dm)) this.dropPickup(e.x, e.y, 'health');
     // The Continental's little bottle: rare on the floor, guaranteed on a boss.
     if (Math.random() < (e.isBoss ? 1 : 0.05 * dm)) this.dropPickup(e.x, e.y, 'tonic');
+    // The Cleaner always leaves a way back from the dead on the floor.
+    if (e.kind === 'boss') this.dropPickup(e.x - 26, e.y + 12, 'marker');
     if (e.kind === 'ronin') {
       // The blade is his whole business. It goes down with him, and it goes.
       this.dropPickup(e.x, e.y, 'katana');
@@ -2322,6 +2330,14 @@ export class Game {
         this.fx.text(p.x, p.y - 62, '×1.5 DAMAGE', '#e8b54a', 12);
         this.audio.coin();
         this.unlock('tonic');
+        break;
+      case 'marker':
+        // The Cleaner's marker: one more trip back from the dead.
+        this.markers++;
+        this.score += 150;
+        this.fx.text(p.x, p.y - 40, 'THE MARKER', '#e8b54a', 17);
+        this.fx.text(p.x, p.y - 62, 'owed a way back', '#c9c6bd', 12);
+        this.audio.coin();
         break;
       case 'katana': {
         // The whip is retired. In its place: a blade that answers to a hand.
@@ -3060,7 +3076,7 @@ export class Game {
 
   private drawPickup(ctx: CanvasRenderingContext2D, k: Pickup, time: number) {
     const bob = Math.sin(time * 4 + k.x) * 2;
-    const find = k.kind === 'weapon' || k.kind === 'mod' || k.kind === 'gear' || k.kind === 'katana' || k.kind === 'tonic';
+    const find = k.kind === 'weapon' || k.kind === 'mod' || k.kind === 'gear' || k.kind === 'katana' || k.kind === 'tonic' || k.kind === 'marker';
     ctx.save();
     ctx.translate(k.x, k.y + bob);
     drawShadow(ctx, 0, 4, find ? 11 : 7, 0.25);
@@ -3195,6 +3211,18 @@ export class Game {
       ctx.fillRect(-6, -3, 12, 3);
       ctx.fillStyle = 'rgba(255,255,255,0.5)';
       ctx.fillRect(-6, 1, 5, 2);
+    } else if (k.kind === 'marker') {
+      // THE MARKER: a gold chip, stamped — the Continental's IOU.
+      ctx.fillStyle = '#e8b54a';
+      ctx.beginPath();
+      ctx.arc(0, 0, 8.5, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = '#241d14';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.6, 0, TAU);
+      ctx.stroke();
+      this.text(ctx, 'M', 0, 3.2, { size: 10, color: '#241d14', align: 'center' });
     } else {
       // Gear: a wrapped parcel with a ribbon.
       ctx.fillStyle = '#2b2e37';

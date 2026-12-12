@@ -155,7 +155,7 @@ export interface Bullet {
   spin?: number;
 }
 
-export type PickupKind = 'ammo' | 'health' | 'weapon' | 'mod' | 'gear' | 'katana' | 'tonic';
+export type PickupKind = 'ammo' | 'health' | 'weapon' | 'mod' | 'gear' | 'katana' | 'tonic' | 'marker';
 
 export interface Pickup {
   kind: PickupKind;

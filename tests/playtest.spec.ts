@@ -1302,3 +1302,61 @@ test('the death sentence names what ended the run', async ({ page }) => {
   expect(res.cause, 'the rusher signed the death sentence').toBe('RUSHER');
   expect(res.sub, 'and baba yaga takes the blame').toContain('baba yaga');
 });
+
+test('enemy guns bark softer: lead lands at 72%, swords stay honest', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    const out: Record<string, { dmg: number; base: number }> = {};
+    const fire = (kind: string) => {
+      g.spawnEnemyFor(kind, p.x + 220, p.y, Math.PI);
+      const e = g.enemies[g.enemies.length - 1];
+      g.bullets.length = 0;
+      g.enemyFire(e);
+      return { dmg: g.bullets[0].dmg, base: e.damage };
+    };
+    out.gunner = fire('gunner');
+    out.sniper = fire('sniper');
+    out.kane = fire('kane');
+    return out;
+  });
+  expect(res.gunner.dmg, 'the gunner pistol lands at 72%').toBeCloseTo(res.gunner.base * 0.72, 4);
+  expect(res.sniper.dmg, 'the sniper rifle lands at 72%').toBeCloseTo(res.sniper.base * 0.72, 4);
+  expect(res.kane.dmg, "Kane's steel is not a gun — full price").toBeCloseTo(res.kane.base * 0.85, 4);
+});
+
+test('the Cleaner leaves a marker on the floor, and it buys a way back', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    g.markers = 0;
+    g.spawnEnemyFor('boss', p.x + 240, p.y, Math.PI);
+    const e = g.enemies[g.enemies.length - 1];
+    g.damageEnemy(e, 999999, 0);
+    const marker = g.pickups.find((k: any) => k.kind === 'marker');
+    if (!marker) return { dropped: false, before: g.markers };
+    // Stand on it: the marker is small enough to be collected on touch.
+    p.x = marker.x;
+    p.y = marker.y;
+    return { dropped: true, before: g.markers };
+  });
+  expect(res.dropped, 'the Cleaner always drops a marker').toBe(true);
+  expect(res.before, 'nothing was granted before pickup').toBe(0);
+  await page.waitForTimeout(400);
+  const after = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    return { markers: g.markers };
+  });
+  expect(after.markers, 'picking it up restores a marker').toBe(1);
+});
