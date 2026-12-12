@@ -266,8 +266,8 @@ public class JobGame : MonoBehaviour
       Host.Kind k;
       if (w == 0) k = Host.Kind.Rusher;
       else if (w == 1) k = i % 4 == 3 ? Host.Kind.Gunner : Host.Kind.Rusher;
-      else if (w == 2) k = i % 6 == 5 ? Host.Kind.Sentinel : (i % 5 == 4 ? Host.Kind.Brute : (i % 3 == 2 ? Host.Kind.Gunner : Host.Kind.Rusher));
-      else k = i % 7 == 6 ? Host.Kind.Sentinel : (i % 6 == 5 ? Host.Kind.Brute : (i % 3 == 1 ? Host.Kind.Gunner : Host.Kind.Rusher));
+      else if (w == 2) k = i % 6 == 5 ? Host.Kind.Sentinel : (i % 5 == 4 ? Host.Kind.Brute : (i % 4 == 3 ? Host.Kind.Wraith : (i % 3 == 2 ? Host.Kind.Gunner : Host.Kind.Rusher)));
+      else k = i % 7 == 6 ? Host.Kind.Sentinel : (i % 6 == 5 ? Host.Kind.Wraith : (i % 6 == 4 ? Host.Kind.Brute : (i % 3 == 1 ? Host.Kind.Gunner : Host.Kind.Rusher)));
       spawnQueue.Add(k);
     }
     spawnT = 0.4f;

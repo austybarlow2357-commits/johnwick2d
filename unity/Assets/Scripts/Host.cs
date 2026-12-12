@@ -9,7 +9,7 @@ using UnityEngine;
 /// </summary>
 public class Host : MonoBehaviour
 {
-  public enum Kind { Rusher, Gunner, Brute, Sentinel }
+  public enum Kind { Rusher, Gunner, Brute, Sentinel, Wraith }
 
   public Kind kind;
   public bool alive = true;
@@ -25,7 +25,8 @@ public class Host : MonoBehaviour
   public JobGame game;
 
   float t, fireCd, lungeCd, lungeT, windT, aimT, deathT, walkT, flashT;
-  Vector2 lungeDir;
+  float blinkT;
+  Vector2 lungeDir, blinkDir;
   Vector3 enterTarget;
   GameObject root;
   /// <summary>True once the corpse has finished falling and the root is gone —
@@ -47,9 +48,9 @@ public class Host : MonoBehaviour
   {
     kind = k;
     pos = spawn;
-    maxHp = k == Kind.Rusher ? 2 : k == Kind.Gunner ? 3 : k == Kind.Sentinel ? 5 : 7;
+    maxHp = k == Kind.Rusher ? 2 : k == Kind.Gunner ? 3 : k == Kind.Sentinel ? 5 : k == Kind.Wraith ? 2 : 7;
     hp = maxHp;
-    speed = k == Kind.Rusher ? 15f : k == Kind.Gunner ? 10.5f : k == Kind.Sentinel ? 6.5f : 7.5f;
+    speed = k == Kind.Rusher ? 15f : k == Kind.Gunner ? 10.5f : k == Kind.Sentinel ? 6.5f : k == Kind.Wraith ? 16f : 7.5f;
     enterTarget = new Vector3(Mathf.Clamp(spawn.x, Rooms.X0(Rooms.RoomOf(spawn.x)) + 14, Rooms.X0(Rooms.RoomOf(spawn.x)) + Rooms.W - 14), 0, 26);
     Build(seed);
   }
@@ -85,6 +86,17 @@ public class Host : MonoBehaviour
     }
     if (kind == Kind.Brute) root.transform.localScale = Vector3.one * 1.35f;
     if (kind == Kind.Sentinel) root.transform.localScale = Vector3.one * 1.15f;
+    if (kind == Kind.Wraith)
+    {
+      // He comes in thin and cold: a smaller frame and a hood over the head.
+      root.transform.localScale = Vector3.one * 0.92f;
+      var hood = Part(PrimitiveType.Sphere, Rooms.Mat(Rooms.Hex("#242733")), 0, 5.1f, -0.15f, Vector3.one * 1.5f);
+      hood.name = "hood";
+      var eyeL = Part(PrimitiveType.Sphere, Rooms.Mat(Rooms.Hex("#d2dcf0")), -0.22f, 5.0f, 0.52f, Vector3.one * 0.14f);
+      var eyeR = Part(PrimitiveType.Sphere, Rooms.Mat(Rooms.Hex("#d2dcf0")), 0.22f, 5.0f, 0.52f, Vector3.one * 0.14f);
+      Destroy(eyeL.GetComponent<Collider>());
+      Destroy(eyeR.GetComponent<Collider>());
+    }
   }
 
   GameObject Part(PrimitiveType p, Material m, float x, float y, float z, Vector3 scale)
@@ -179,10 +191,33 @@ public class Host : MonoBehaviour
         FaceToward(player.pos);
         if (windT <= 0)
         {
-          state = "lunge";
-          lungeT = 0.26f;
-          lungeDir = new Vector2(player.pos.x - pos.x, player.pos.z - pos.z).normalized;
+          if (kind == Kind.Wraith)
+          {
+            // He does not lunge. He blinks: a short dash, and he is closer.
+            state = "blink";
+            blinkT = 0.16f;
+            blinkDir = new Vector2(player.pos.x - pos.x, player.pos.z - pos.z).normalized;
+            face = Mathf.Atan2(blinkDir.x, blinkDir.y) * Mathf.Rad2Deg;
+          }
+          else
+          {
+            state = "lunge";
+            lungeT = 0.26f;
+            lungeDir = new Vector2(player.pos.x - pos.x, player.pos.z - pos.z).normalized;
+          }
         }
+        break;
+      case "blink":
+        blinkT -= dt;
+        pos.x += blinkDir.x * speed * 3.4f * dt;
+        pos.z += blinkDir.y * speed * 3.4f * dt;
+        if (distP < 3.8f)
+        {
+          player.Hurt(1);
+          lungeCd = 1.1f;
+          state = "walk";
+        }
+        else if (blinkT <= 0) { lungeCd = 0.9f; state = "walk"; }
         break;
       case "lunge":
         lungeT -= dt;
