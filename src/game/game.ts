@@ -174,6 +174,8 @@ export class Game {
   comboT = 0;
   /** Shots the blade has knocked aside this run. */
   parries = 0;
+  /** Barks the dog has landed this run, for the ledger. */
+  barks = 0;
   /** The suit holds: one hit that would kill leaves you at 1 instead. */
   saves = 1;
   /** The one marker is owed once per run, however many it drops. */
@@ -362,6 +364,7 @@ export class Game {
     this.kills = 0;
     this.combo = 0;
     this.parries = 0;
+    this.barks = 0;
     this.saves = 1;
     this.usedMarker = false;
     this.comboT = 0;
@@ -2796,6 +2799,7 @@ export class Game {
       this.fx.ring(d.x, d.y, 40, 'rgba(255,220,160,0.8)', 0.4);
       if (someone) this.fx.text(d.x, d.y - 26, 'BARK', '#ffd9a0', 15);
       // The dog earns his own shelf: one bark, one room turned around.
+      this.barks++;
       if (someone) this.unlock('daisy');
       d.barkCd = 8 + Math.random() * 4;
     }
@@ -4996,6 +5000,7 @@ export class Game {
       ['KILLS', String(this.kills)],
       ['BEST GUN KATA', `×${this.bestCombo}`],
       ['PARRIES', String(this.parries)],
+      ['BARKS', String(this.barks)],
       ['SAVES LEFT', String(this.saves)],
       ['TIME', `${Math.floor(this.runTime / 60)}:${String(Math.floor(this.runTime % 60)).padStart(2, '0')}`],
     ];
