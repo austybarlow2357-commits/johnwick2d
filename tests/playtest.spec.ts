@@ -1467,3 +1467,36 @@ test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', 
   const kind = await page.evaluate(() => (window as any).__game.player.meleeKind);
   expect(kind, 'the left hand answers with a sweep').toBe('sweep');
 });
+
+test('the dash leaves ghosts behind it', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  await page.keyboard.down('KeyD');
+  await page.keyboard.press('ShiftLeft');
+  // Sample while the dash runs: it is a 0.17s move and the echoes fade with
+  // it, so a late read sees nothing.
+  await expect
+    .poll(async () => page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const g: any = window.__game;
+      return g.fx.parts.filter((p: { kind: string }) => p.kind === 'ghost').length;
+    }), { timeout: 2000, message: 'the echo spawns while the dash runs' })
+    .toBeGreaterThan(0);
+  const mid = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    return { ghosts: g.fx.parts.filter((p: { kind: string }) => p.kind === 'ghost').length, dashT: g.player.dashT };
+  });
+  await page.keyboard.up('KeyD');
+  await page.waitForTimeout(450);
+  const after = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    return g.fx.parts.filter((p: { kind: string }) => p.kind === 'ghost').length;
+  });
+
+  expect(mid.dashT, 'and the dash is the one running').toBeGreaterThan(0);
+  expect(after, 'the echoes fade with the dash').toBe(0);
+});

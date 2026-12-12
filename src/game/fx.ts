@@ -93,6 +93,14 @@ export class FX {
     });
   }
 
+  /** The dash echo: a stretched oval along the dash line, fading behind. */
+  ghost(x: number, y: number, size: number, dir: number, life = 0.24) {
+    this.push({
+      x, y, vx: 0, vy: 0, life, maxLife: life, size, color: 'rgba(232,181,74,0.5)',
+      kind: 'ghost', rot: dir, vrot: 0, drag: 0,
+    });
+  }
+
   muzzle(x: number, y: number, size: number, color = '#ffe6ad') {
     this.push({
       x, y, vx: 0, vy: 0, life: 0.07, maxLife: 0.07, size, color, kind: 'flash',
@@ -229,6 +237,20 @@ export class FX {
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.size * (1.4 - k), 0, TAU);
           ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        case 'ghost': {
+          // The suit's echo: a stretched oval along the dash line, fading
+          // out behind him. No shadow, no face — just where he was.
+          ctx.save();
+          ctx.globalAlpha = k * 0.55;
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.size * 1.25, p.size * 0.8, 0, 0, TAU);
+          ctx.fill();
           ctx.restore();
           break;
         }

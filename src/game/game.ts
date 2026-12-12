@@ -109,6 +109,8 @@ export class Game {
   audio = new Audio();
   fx = new FX();
   decals: DecalLayer | null = null;
+  /** The dash-echo clock: the suit leaves ghosts behind it. */
+  private dashGhostT = 0;
 
   state: GameState = 'title';
   /** The 3D tower job, when it is running. */
@@ -1056,6 +1058,12 @@ export class Game {
         this.fx.smoke(p.x, p.y + 6, 1, 'rgba(200,200,210,1)', -6);
       }
       if (Math.random() < 0.25) this.decals?.scuff(p.x, p.y, Math.atan2(p.vy, p.vx));
+      // The suit leaves ghosts behind it: three echoes, fading down the line.
+      this.dashGhostT -= dt;
+      if (this.dashGhostT <= 0) {
+        this.dashGhostT = 0.05;
+        this.fx.ghost(p.x, p.y, p.r * 1.05, Math.atan2(p.dashDirY, p.dashDirX));
+      }
     } else if (this.input.btnPressed('dash') && p.dashCd <= 0) {
       const dx = moving ? move.x : Math.cos(p.aim);
       const dy = moving ? move.y : Math.sin(p.aim);

@@ -215,7 +215,7 @@ export interface Particle {
   maxLife: number;
   size: number;
   color: string;
-  kind: 'spark' | 'smoke' | 'blood' | 'glass' | 'debris' | 'ring' | 'flash' | 'shell';
+  kind: 'spark' | 'smoke' | 'blood' | 'glass' | 'debris' | 'ring' | 'flash' | 'shell' | 'ghost';
   rot: number;
   vrot: number;
   drag: number;
