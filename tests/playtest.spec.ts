@@ -1620,6 +1620,37 @@ test('the blade answers lead: a swing parries the shot', async ({ page }) => {
   expect(after.hp, 'the parry costs no blood').toBe(before.hp);
 });
 
+test('the belt takes a sidearm after the blade', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    g.collect({ kind: 'katana', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150 });
+    const blade = p.weapons.find((w: any) => w.def.blade);
+    p.slot = p.weapons.indexOf(blade);
+    // Kill gunners until the floor gives a Tica.
+    let sidearm: any = null;
+    for (let i = 0; i < 80 && !sidearm; i++) {
+      const before = g.pickups.length;
+      g.spawnEnemyFor('gunner', p.x + 300 + Math.random() * 60, p.y + Math.random() * 120 - 60, Math.PI);
+      const e = g.enemies[g.enemies.length - 1];
+      e.hp = 0;
+      g.killEnemy(e, 0);
+      sidearm = g.pickups.slice(before).find((k: any) => k.kind === 'weapon' && k.weaponId === 'tica') ?? null;
+    }
+    if (!sidearm) return { katana: false, slots: 0 };
+    g.collect(sidearm);
+    return { katana: p.katana, slots: p.weapons.length, held: p.weapons.some((w: any) => w.def.id === 'tica') };
+  });
+  expect(res.katana, 'the blade is already on the belt').toBe(true);
+  expect(res.held, 'the dead left a sidearm and the belt took it').toBe(true);
+  expect(res.slots, 'the blade rides beside two guns').toBe(3);
+});
+
 test('the kill feed keeps a ledger of the names that fell', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);

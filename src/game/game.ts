@@ -2456,7 +2456,12 @@ export class Game {
     }
     const gunChance = e.isBoss ? 1 : e.kind === 'rusher' ? 0.06 : 0.24;
     if (Math.random() < gunChance) {
-      const gun = dropGunFor(e.kind, this.roomIndex, Math.random);
+      let gun = dropGunFor(e.kind, this.roomIndex, Math.random);
+      // The blade was collected and the room is out of lead: the dead still
+      // leave their sidearms on the floor, and the belt takes it.
+      if (!gun && this.player.katana && Math.random() < 0.3) {
+        gun = { id: 'tica', mods: pickMods(1, this.roomIndex, Math.random) };
+      }
       if (gun) {
         this.dropPickup(e.x, e.y, 'weapon', undefined, gun.id, gun.mods);
         this.roomGunDropped = true;
@@ -4868,11 +4873,12 @@ export class Game {
       ['ROOMS CLEARED', String(this.roomsCleared)],
       ['KILLS', String(this.kills)],
       ['BEST GUN KATA', `×${this.bestCombo}`],
+      ['PARRIES', String(this.parries)],
       ['TIME', `${Math.floor(this.runTime / 60)}:${String(Math.floor(this.runTime % 60)).padStart(2, '0')}`],
     ];
     const dx = Math.min(170, this.vw / 2 - 30);
     rows.forEach(([label, val], i) => {
-      const y = this.vh / 2 - 10 + i * 26;
+      const y = this.vh / 2 - 10 + i * 24;
       this.text(ctx, label, cx - dx, y, { size: 13, color: '#9aa0ad', spacing: '2px' });
       this.text(ctx, val, cx + dx, y, { size: 15, color: '#e8e6df', align: 'right', spacing: '1px' });
     });
@@ -4880,13 +4886,13 @@ export class Game {
     // A new record deserves a moment of gold.
     if (this.newBest) {
       const pulse = 0.7 + Math.sin(this.gameOverT * 4) * 0.3;
-      this.text(ctx, '★ NEW BEST ★', cx, this.vh / 2 + 152, {
+      this.text(ctx, '★ NEW BEST ★', cx, this.vh / 2 + 148, {
         size: 22, color: '#f2d98a', align: 'center', spacing: '6px', alpha: pulse,
       });
     }
 
     // The arena remembers: lifetime totals across every run.
-    let promptY = this.vh / 2 + 200;
+    let promptY = this.vh / 2 + 196;
     if (this.careerRuns > 0) {
       const kata = this.careerBestKata > 0 ? `  ·  TOP KATA ×${this.careerBestKata}` : '';
       if (this.vw < 560) {
