@@ -76,6 +76,7 @@ const ACHIEVEMENTS = [
   { id: 'venice', name: 'THE DOWRY', sub: 'venice, and its snow' },
   { id: 'parry', name: 'THE PARRY', sub: 'the blade answers lead' },
   { id: 'holds', name: 'THE SUIT HOLDS', sub: 'one half-breath left' },
+  { id: 'sands', name: 'THE CARAVAN', sub: 'sand in the colonnade' },
 ];
 
 /** Each boss wears his own suit. */
@@ -401,6 +402,7 @@ export class Game {
     this.audio.setBiome(r.biome.id);
     if (r.gilded) this.unlock('gilded');
     if (r.biome.id === 'venice') this.unlock('venice');
+    if (r.biome.id === 'sands') this.unlock('sands');
     this.decals = new DecalLayer(r.w, r.h, (this.seed + this.roomIndex * 31) >>> 0);
     this.footDist = 0;
     this.footSide = 1;
@@ -1149,7 +1151,7 @@ export class Game {
       p.face = dampAngle(p.face, Math.atan2(move.y, move.x), 14, dt);
       // Footprints in the snow: the suit writes where it has been, and
       // crouching writes them half as often.
-      if (r.biome.weather === 'snow' && this.decals) {
+      if ((r.biome.weather === 'snow' || r.biome.weather === 'sand') && this.decals) {
         this.footDist += Math.hypot(p.vx, p.vy) * dt;
         const stride = crouching ? 60 : 30;
         if (this.footDist > stride) {
@@ -1522,6 +1524,12 @@ export class Game {
     e.face = face;
   }
 
+  /** The weather tax on the hosts' legs: snow 0.88, sand 0.92, dry ground 1. */
+  private weatherSlow(): number {
+    const w = this.room.biome.weather;
+    return w === 'snow' ? 0.88 : w === 'sand' ? 0.92 : 1;
+  }
+
   private spawnEnemy(kind: EnemyKind, x: number, y: number, door?: { x: number; y: number }) {
     const def = ENEMIES[kind];
     const d = DIFFS[this.diffIndex];
@@ -1545,7 +1553,7 @@ export class Game {
       hitFlash: 0,
       suit,
       weapon: def.weapon,
-      speed: def.speed * (isBoss ? 1.1 : 0.94 + Math.random() * 0.16) * (this.room.biome.weather === 'snow' ? 0.88 : 1),
+      speed: def.speed * (isBoss ? 1.1 : 0.94 + Math.random() * 0.16) * this.weatherSlow(),
       damage: def.damage * d.dmg,
       scoreVal: def.scoreVal,
       preferred: def.preferred,
@@ -1590,7 +1598,7 @@ export class Game {
       stuckY: y,
       footD: Math.random() * 30,
       footSide: 1,
-      slowMul: this.room.biome.weather === 'snow' ? 0.88 : 1,
+      slowMul: this.weatherSlow(),
     };
     // He comes in through the door: walk in first, then make himself known.
     if (door) {
@@ -1693,7 +1701,7 @@ export class Game {
         e.knockY += Math.sin(side) * 320;
       }
       // The snow keeps everyone: the hosts write their own way through it.
-      if (this.room.biome.weather === 'snow' && moved2 > 0.01) {
+      if ((this.room.biome.weather === 'snow' || this.room.biome.weather === 'sand') && moved2 > 0.01) {
         e.footD += Math.sqrt(moved2);
         if (e.footD > 46) {
           e.footD = 0;
@@ -1937,9 +1945,10 @@ export class Game {
           e.face = toP;
           this.audio.dash();
           this.fx.ring(e.x, e.y, 18, 'rgba(154,164,196,0.8)', 0.18);
-          if (this.room.biome.weather === 'snow') {
-            // The push-off kicks the snow up behind him.
-            this.fx.sparks(e.x - e.dashDirX * 10, e.y - e.dashDirY * 10, toP + Math.PI, 6, '#e8eefc', 0.7);
+          if (this.room.biome.weather === 'snow' || this.room.biome.weather === 'sand') {
+            // The push-off kicks the weather up behind him.
+            const kick = this.room.biome.weather === 'sand' ? '#e6c88a' : '#e8eefc';
+            this.fx.sparks(e.x - e.dashDirX * 10, e.y - e.dashDirY * 10, toP + Math.PI, 6, kick, 0.7);
           }
           this.fx.text(e.x, e.y - e.r * 3, '·', '#6a7386', 15);
           mvx = 0;
@@ -1974,8 +1983,9 @@ export class Game {
           e.face = toP;
           this.audio.dash();
           this.fx.ring(e.x, e.y, 26, 'rgba(223,232,246,0.85)', 0.22);
-          if (this.room.biome.weather === 'snow') {
-            this.fx.sparks(e.x - e.dashDirX * 12, e.y - e.dashDirY * 12, toP + Math.PI, 7, '#e8eefc', 0.7);
+          if (this.room.biome.weather === 'snow' || this.room.biome.weather === 'sand') {
+            const kick = this.room.biome.weather === 'sand' ? '#e6c88a' : '#e8eefc';
+            this.fx.sparks(e.x - e.dashDirX * 12, e.y - e.dashDirY * 12, toP + Math.PI, 7, kick, 0.7);
           }
           mvx = 0;
           mvy = 0;
@@ -3701,9 +3711,10 @@ export class Game {
     ctx.beginPath();
     ctx.ellipse(0, 0, 30 + pulse * 3, 14 + pulse * 1.5, 0, 0, TAU);
     ctx.stroke();
-    // Venetian floors open onto snow: the light pool wears a frost ring.
-    if (this.room.biome.weather === 'snow') {
-      ctx.strokeStyle = `rgba(210,228,248,${0.35 + pulse * 0.25})`;
+    // Venetian floors open onto snow; the caravanserai onto sand.
+    const exitW = this.room.biome.weather;
+    if (exitW === 'snow' || exitW === 'sand') {
+      ctx.strokeStyle = exitW === 'sand' ? `rgba(255,201,138,${0.35 + pulse * 0.25})` : `rgba(210,228,248,${0.35 + pulse * 0.25})`;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.ellipse(0, 0, 44 + pulse * 4, 22 + pulse * 2, 0, 0, TAU);
@@ -4084,10 +4095,11 @@ export class Game {
     const w = r.biome.weather;
     if (w) {
       const snow = w === 'snow';
+      const sand = w === 'sand';
       ctx.save();
-      ctx.globalAlpha = snow ? 0.3 : 0.22;
-      ctx.strokeStyle = snow ? '#e8eefc' : '#9fd8ff';
-      ctx.fillStyle = snow ? '#e8eefc' : '#9fd8ff';
+      ctx.globalAlpha = snow ? 0.3 : sand ? 0.26 : 0.22;
+      ctx.strokeStyle = snow ? '#e8eefc' : sand ? '#e6c88a' : '#9fd8ff';
+      ctx.fillStyle = snow ? '#e8eefc' : sand ? '#e6c88a' : '#9fd8ff';
       ctx.lineWidth = snow ? 1.6 : 1.2;
       const t = performance.now() / 1000;
       for (let i = 0; i < 90; i++) {
@@ -4096,6 +4108,14 @@ export class Game {
           const x = ((i * 137.5 + Math.sin(t * 0.8 + i) * 26) % (this.vw + 60)) - 30;
           const y = ((i * 91.3 + t * (52 + (i % 7) * 9)) % (this.vh + 40)) - 20;
           const s = 1.2 + (i % 5) * 0.45;
+          ctx.beginPath();
+          ctx.arc(x, y, s, 0, TAU);
+          ctx.fill();
+        } else if (sand) {
+          // Sand blows: fast, horizontal, and it never falls straight.
+          const x = ((i * 137.5 + t * (300 + (i % 9) * 40)) % (this.vw + 240)) - 120;
+          const y = ((i * 91.3 + Math.sin(t * 1.6 + i * 0.7) * 14 + t * 24) % (this.vh + 40)) - 20;
+          const s = 0.8 + (i % 4) * 0.35;
           ctx.beginPath();
           ctx.arc(x, y, s, 0, TAU);
           ctx.fill();

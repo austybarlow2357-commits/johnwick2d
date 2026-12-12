@@ -142,6 +142,30 @@ export const BIOMES: Biome[] = [
       enemySuit('#35505a', '#c9a2ff', '#171b20', '#8fd6e6', 'cap'),
     ],
   },
+  {
+    id: 'sands',
+    name: 'THE CARAVANSERAI',
+    subtitle: 'sand in the colonnade, a door with no lock',
+    floorA: '#c9b184',
+    floorB: '#b89e72',
+    grout: '#9d855e',
+    wall: '#8a6f4c',
+    wood: '#6e4f33',
+    metal: '#9a8a6a',
+    stone: '#cbb98e',
+    accent: '#ff9a3a',
+    lightColor: '#ffc98a',
+    ambient: 0.26,
+    rain: false,
+    neon: false,
+    weather: 'sand',
+    propKinds: ['pillar', 'crate', 'table', 'counter', 'railing', 'plant', 'statue'],
+    suits: [
+      enemySuit('#7a5a34', '#ff9a3a', '#241c12', '#e8c07a'),
+      enemySuit('#5c4a3a', '#e8e0c8', '#1e1812', '#c9b896', 'cap'),
+      enemySuit('#6e3a2a', '#ffd24d', '#201410', '#e89a6a'),
+    ],
+  },
 ];
 
 export const biomeForFloor = (floor: number): Biome => BIOMES[(floor - 1) % BIOMES.length];

@@ -10,6 +10,7 @@ const ROOM_NAMES: Record<string, string[]> = {
   berlin: ['THE SAFEHOUSE', 'THE MOTORPOOL', 'THE VAULT'],
   paris: ['THE SALON', 'THE GLASS HALL', 'THE MIRROR ROOM'],
   venice: ['THE CANAL HOUSE', 'THE DOGE\'S ANTECHAMBER', 'THE RIALTO BACKROOM'],
+  sands: ['THE CARAVANSERAI', 'THE SILK EXCHANGE', 'THE CISTERN'],
 };
 
 export const BOSS_EVERY = 5;

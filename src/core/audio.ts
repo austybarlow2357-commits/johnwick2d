@@ -369,6 +369,7 @@ export class Audio {
       berlin: [-2, 70],     // concrete: down a tone, slower, heavier
       paris: [5, 78],       // left bank: up a fourth, romantic
       venice: [7, 72],      // the canals: up a fifth, slow, and cold
+      sands: [4, 66],       // the caravanserai: down and slow, heat haze
     };
     const v = table[id] ?? table.continental;
     this.biomeTranspose = v[0];
@@ -380,6 +381,7 @@ export class Audio {
       berlin: ['lowpass', 240, 0.07],       // concrete rumble
       paris: ['bandpass', 700, 0.045],      // street murmur
       venice: ['lowpass', 260, 0.032],      // snow muffles the canals
+      sands: ['bandpass', 520, 0.055],      // sand hisses through the colonnade
     };
     const b = bed[id] ?? bed.continental;
     this.ambienceId = id;

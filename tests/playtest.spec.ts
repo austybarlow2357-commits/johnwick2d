@@ -1091,6 +1091,12 @@ test('the city sounds different in every biome', async ({ page }) => {
   expect(home.type).toBe('lowpass');
   expect(home.freq).toBeLessThan(600);
 
+  // The caravanserai is the sand: a dry hiss through the colonnade.
+  await bed('sands');
+  await expect.poll(async () => (await bed('sands')).freq, { timeout: 4000 }).toBeGreaterThan(300);
+  expect((await bed('sands')).type).toBe('bandpass');
+  expect((await bed('sands')).id).toBe('sands');
+
   // Venice is the fifth city: up a fifth, slow, and cold.
   await bed('venice');
   // Snow muffles: the bed sinks under the canals' room tone. The filter eases
@@ -1135,6 +1141,43 @@ test('the fifth hotel is Venice, and it snows', async ({ page }) => {
   await page.keyboard.up('KeyW');
   const steps = await page.evaluate(() => (window as any).__game.decals.steps);
   expect(steps, 'snow keeps the footprints').toBeGreaterThan(0);
+});
+
+test('the sixth hotel is the caravanserai, and the sand gets in', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    // Floor 6 is the sixth biome: the cycle has a sixth door now.
+    g.roomIndex = 15; // floor 6, room 1
+    g.newRoom(true);
+    const r = g.room;
+    return {
+      floor: r.floor,
+      biome: r.biome.id,
+      weather: r.biome.weather ?? null,
+      names: r.biome.name,
+      trophy: g.ach.has('sands'),
+      slow: (g.spawnEnemyFor('rusher', r.w / 2 + 120, r.h / 2, Math.PI), g.enemies[g.enemies.length - 1].slowMul),
+    };
+  });
+  expect(res.floor).toBe(6);
+  expect(res.biome).toBe('sands');
+  expect(res.weather).toBe('sand');
+  expect(res.names).toContain('CARAVANSERAI');
+  expect(res.trophy, 'reaching the caravanserai wins THE CARAVAN').toBe(true);
+  // Sand is a tax on the legs, milder than snow.
+  expect(res.slow, 'sand slows the hosts').toBe(0.92);
+
+  // And the suit writes: walking in the sand leaves footprints behind.
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(1200);
+  await page.keyboard.up('KeyW');
+  const steps = await page.evaluate(() => (window as any).__game.decals.steps);
+  expect(steps, 'sand keeps the footprints').toBeGreaterThan(0);
 });
 
 test('the job snows when the run snows', async ({ page }) => {

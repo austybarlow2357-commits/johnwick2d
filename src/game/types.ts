@@ -142,7 +142,7 @@ export interface Enemy {
   /** Footprint cadence in the snow, same as the player's. */
   footD: number;
   footSide: number;
-  /** The weather tax on his legs: 0.88 in the snow, 1 everywhere else. */
+  /** The weather tax on his legs: 0.88 in the snow, 0.92 in the sand, 1 everywhere else. */
   slowMul: number;
 }
 
@@ -271,7 +271,7 @@ export interface Biome {
   propKinds: PropKind[];
   suits: Suit[];
   /** The weather: what falls across the screen while the room plays. */
-  weather?: 'rain' | 'snow';
+  weather?: 'rain' | 'snow' | 'sand';
 }
 
 export interface Room {
