@@ -87,7 +87,7 @@
 
     var btns = document.createElement('div');
     btns.id = 'tbtns';
-    [['reload', 'R'], ['fire', 'FIRE'], ['swap', 'Q'], ['dash', 'DASH']].forEach(function (b) {
+    [['reload', 'R'], ['fire', 'FIRE'], ['swap', 'Q'], ['blade', 'BLADE'], ['dash', 'DASH']].forEach(function (b) {
       var el = document.createElement('div');
       el.className = 'tbtn';
       el.dataset.k = b[0];
