@@ -26,6 +26,7 @@ type Job = {
   pitch: number;
   enemies: number;
   ghosts: number;
+  bladeArcs: number;
   daisyX: number;
   daisyZ: number;
   hasBlade: boolean;
@@ -289,6 +290,14 @@ test('THE JOB 3D takes THE BLADE off the floor: a sweep for the crowd', async ({
     .toBe(true);
   const bladed = await job(page);
   expect(bladed.bladed, 'and it is the one in his hand').toBe(true);
+  // The swing drags its light: the sweep leaves steel streaks where it lands.
+  // (A sweep needs a swing: the hook drops a host right in front of him and
+  // the swing lands the moment the blade is in his hand.)
+  const beforeArcs = (await job(page))?.bladeArcs ?? 0;
+  await page.mouse.click(640, 360);
+  await expect
+    .poll(async () => (await job(page))?.bladeArcs ?? 0, { timeout: 8000, message: 'the sweep leaves light behind it' })
+    .toBeGreaterThan(beforeArcs);
 
   // Walk the blade's home: whoever is nearest gets steered onto, and if they
   // are still far off, the player walks into the swing. Daisy clears rooms at

@@ -43,6 +43,8 @@ public class JobGame : MonoBehaviour
   readonly List<Dec> decals = new List<Dec>();
   readonly List<Ghost> ghosts = new List<Ghost>();
   class Ghost { public GameObject go; public float t; }
+  /** The blade's light, for the specs' eyes. */
+  public int bladeArcs;
   readonly StringBuilder sb = new StringBuilder(256);
 
   public int playerRoom { get { return Rooms.RoomOf(player.pos.x); } }
@@ -488,6 +490,21 @@ public class JobGame : MonoBehaviour
     ghosts.Add(new Ghost { go = go, t = 0 });
   }
 
+  /// <summary>The blade's light: a stretched steel streak where the swing
+  /// lands, fading as the light goes. The 3D twin of the 2D crescent.</summary>
+  public void SpawnBladeArc(Vector3 at, float yawDeg)
+  {
+    var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+    go.transform.position = new Vector3(at.x, 1.4f, at.z);
+    go.transform.localScale = new Vector3(0.5f, 0.22f, 3.4f);
+    go.transform.rotation = Quaternion.Euler(0, yawDeg, 0);
+    var mat = Rooms.Mat(Rooms.Hex("#dfe8f6"), true, 1f);
+    go.GetComponent<MeshRenderer>().sharedMaterial = mat;
+    Destroy(go.GetComponent<Collider>());
+    ghosts.Add(new Ghost { go = go, t = 0 });
+    bladeArcs++;
+  }
+
   void End(string title)
   {
     phase = "over";
@@ -526,6 +543,7 @@ public class JobGame : MonoBehaviour
     foreach (var h in hosts) if (h.alive) alive++;
     sb.Append(",\"enemies\":").Append(alive);
     sb.Append(",\"ghosts\":").Append(ghosts.Count);
+    sb.Append(",\"bladeArcs\":").Append(bladeArcs);
     // A compact census of every living host, for the specs' eyes.
     sb.Append(",\"hosts\":[");
     bool first = true;

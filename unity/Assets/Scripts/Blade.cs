@@ -80,6 +80,14 @@ public class Blade : MonoBehaviour
           restPos + Vector3.forward * (Mathf.Sin(k * Mathf.PI) * 0.35f);
         view.transform.localRotation = Quaternion.Euler(-4, yaw, 0);
       }
+      // The light the swing drags: a steel streak ahead of the blade, fading
+      // as the swing ends. The sweep sweeps; the slice cuts a line.
+      float arcYaw = slicing
+        ? player.yaw
+        : player.yaw + Mathf.Lerp(72, -72, k) * (slicing ? 0 : 1) * 0.6f;
+      float dist = slicing ? 6.2f : 5.2f;
+      var dir = Quaternion.Euler(0, arcYaw, 0) * Vector3.forward;
+      game.SpawnBladeArc(player.pos + dir * dist, arcYaw);
       if (swingT <= 0) Rest();
     }
   }
