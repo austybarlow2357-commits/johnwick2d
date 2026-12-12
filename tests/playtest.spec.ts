@@ -1513,9 +1513,11 @@ test('the kill feed keeps a ledger of the names that fell', async ({ page }) => 
   });
   expect(aged, 'and the names age out').toBe(2);
 
-  const faded = await page.evaluate(() => {
+  // The ledger paints: with fresh names in it, the corner changes.
+  const painted = await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
+    g.killFeed.forEach((k: any) => { k.t = 3; });
     const before = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
     g.draw();
     const after = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
@@ -1525,7 +1527,23 @@ test('the kill feed keeps a ledger of the names that fell', async ({ page }) => 
     }
     return changed;
   });
-  expect(faded, 'the feed paints the corner').toBeGreaterThan(60);
+  expect(painted, 'the feed paints the corner').toBeGreaterThan(60);
+
+  // And it fades: with the names gone, the same frame paints nothing new.
+  const faded = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.killFeed.length = 0;
+    const before = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    g.draw();
+    const after = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    let changed = 0;
+    for (let i = 0; i < after.length; i += 4) {
+      if (Math.abs(after[i] - before[i]) + Math.abs(after[i + 1] - before[i + 1]) + Math.abs(after[i + 2] - before[i + 2]) > 24) changed++;
+    }
+    return changed;
+  });
+  expect(faded, 'the ledger empties with the names').toBeLessThan(painted);
 });
 
 test('the room shows its wave ledger', async ({ page }) => {
