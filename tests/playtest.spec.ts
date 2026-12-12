@@ -896,7 +896,9 @@ test('the tonic multiplies damage for its duration', async ({ page }) => {
     const g: any = window.__game;
     g.player.aim = 0;
     g.player.meleeAngle = 0;
-    g.player.katana = true; // the blade, not the whip
+    // The blade, held: its knife-style whip is retired — the slice is the
+    // close-range answer, and the tonic multiplies it.
+    g.collect({ kind: 'katana', x: g.player.x, y: g.player.y, vx: 0, vy: 0, t: 0, value: 150 });
 
     // An immortal witness: a swing must always land, and always hurt.
     const witness = (tonic: number) => {
@@ -907,7 +909,7 @@ test('the tonic multiplies damage for its duration', async ({ page }) => {
       e.y = g.player.y;
       e.hp = 1e6;
       const before = e.hp;
-      g.doMeleeHit();
+      g.doBladeSlice();
       const dealt = before - e.hp;
       e.alive = false; // retire the witness; the room moves on
       return dealt;
@@ -926,8 +928,8 @@ test('the tonic multiplies damage for its duration', async ({ page }) => {
     g.__hold = setInterval(() => { g.tonicT = 7.5; }, 32);
     return { plain, boosted, capped };
   });
-  expect(res.plain).toBeCloseTo(105, 0);
-  expect(res.boosted).toBeCloseTo(157.5, 0);
+  expect(res.plain).toBeCloseTo(130, 0);
+  expect(res.boosted).toBeCloseTo(195, 0);
   expect(res.capped).toBe(16);
   await page.waitForTimeout(120);
   await page.screenshot({ path: 'shots/pw-tonic.png' });
@@ -1359,4 +1361,72 @@ test('the Cleaner leaves a marker on the floor, and it buys a way back', async (
     return { markers: g.markers };
   });
   expect(after.markers, 'picking it up restores a marker').toBe(1);
+});
+
+test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    // The Ronin's blade, collected the way the floor gives it.
+    g.collect({ kind: 'katana', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150 });
+    const blade = p.weapons.find((w: any) => w.def.blade);
+    if (!blade) return { held: false, swept: [], sliced: 0, katana: false };
+    p.slot = p.weapons.indexOf(blade);
+
+    // Two of them, side by side in front of him.
+    g.enemies.forEach((o: any) => { o.alive = false; });
+    g.spawnEnemyFor('rusher', p.x + 60, p.y - 30, Math.PI);
+    const e1 = g.enemies[g.enemies.length - 1];
+    g.spawnEnemyFor('rusher', p.x + 60, p.y + 30, Math.PI);
+    const e2 = g.enemies[g.enemies.length - 1];
+    p.meleeAngle = 0;
+    const hp = [e1.hp, e2.hp];
+    g.doBladeSweep();
+    const swept = [hp[0] - e1.hp, hp[1] - e2.hp];
+
+    // Reset the pair, then one slice down the middle.
+    e1.hp = hp[0];
+    e2.hp = hp[1];
+    // The rushers were 34-HP men: the sweep's 34 already killed them, and the
+    // slice rightly ignores the dead. Give it an immortal witness instead.
+    g.spawnEnemyFor('brute', p.x + 50, p.y, Math.PI);
+    const w = g.enemies[g.enemies.length - 1];
+    w.hp = 1e6;
+    const before = w.hp;
+    g.doBladeSlice();
+    const sliced = before - w.hp;
+
+    const at = (ex: number, ey: number) => Math.atan2(ey - p.y, ex - p.x);
+    return { held: true, swept, sliced, katana: p.katana, slots: p.weapons.length,
+      d: [Math.hypot(e1.x - p.x, e1.y - p.y), Math.hypot(e2.x - p.x, e2.y - p.y)],
+      a: [at(e1.x, e1.y), at(e2.x, e2.y)],
+      alive: [e1.alive, e2.alive], hp: [e1.hp, e2.hp], r: [e1.r, e2.r] };
+  });
+  console.log('BLADE DIAG', JSON.stringify(res));
+  expect(res.held, 'the blade rides the belt like a gun').toBe(true);
+  expect(res.swept[0], 'the sweep reaches the first').toBeGreaterThan(0);
+  expect(res.swept[1], 'the sweep reaches the second').toBeGreaterThan(0);
+  expect(res.sliced, 'the slice hits harder than the sweep').toBeGreaterThan(Math.max(res.swept[0], res.swept[1]));
+  expect(res.katana, 'and he is seen carrying it').toBe(true);
+  expect(res.slots, 'the blade is one belt slot among the guns').toBe(2);
+
+  // And the hand itself: a real left click starts a sweep.
+  await page.mouse.move(400, 300);
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.player.meleeT = 0;
+    g.player.sweepCd = 0;
+    g.player.meleeKind = 'knife';
+  });
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  await page.mouse.up();
+  const kind = await page.evaluate(() => (window as any).__game.player.meleeKind);
+  expect(kind, 'the left hand answers with a sweep').toBe('sweep');
 });

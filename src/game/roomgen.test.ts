@@ -95,6 +95,13 @@ describe('room generation', () => {
 describe('weapons', () => {
   it('every weapon has a full magazine and damage', () => {
     for (const [id, def] of Object.entries(WEAPONS)) {
+      if (def.blade) {
+        // THE BLADE carries no magazine — its damage lives in the sweep and
+        // the slice. It still has to be a real weapon, though.
+        expect(def.name, id).toBeTruthy();
+        expect(def.desc, id).toBeTruthy();
+        continue;
+      }
       expect(def.mag, id).toBeGreaterThan(0);
       expect(def.dmg, id).toBeGreaterThan(0);
       expect(def.name, id).toBeTruthy();

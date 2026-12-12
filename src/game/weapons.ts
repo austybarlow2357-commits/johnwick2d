@@ -215,6 +215,30 @@ export const WEAPONS: Record<string, WeaponDef> = {
     desc: 'The one from the Continental. Never out of style, never out of rounds.',
     tier: 2,
   },
+  // THE BLADE: not found in a room's armoury — the Ronin carries it, and it
+  // rides the belt like a gun once you take it off him.
+  katana: {
+    id: 'katana',
+    name: 'THE BLADE',
+    sound: 'rifle',
+    rpm: 0,
+    mag: 0,
+    reserveMax: 0,
+    reloadTime: 0,
+    dmg: 0,
+    pellets: 0,
+    spread: 0,
+    speed: 0,
+    life: 0,
+    pierce: 0,
+    knock: 0,
+    recoil: 0,
+    shake: 0,
+    auto: false,
+    blade: true,
+    desc: 'Left click sweeps the room. Right click ends it.',
+    tier: 3,
+  },
 };
 
 export const STARTER_WEAPON = 'pipergun';

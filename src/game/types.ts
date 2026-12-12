@@ -315,6 +315,8 @@ export interface WeaponDef {
   recoil: number;
   shake: number;
   auto: boolean;
+  /** A melee weapon held like a gun: left click sweeps, right click slices. */
+  blade?: boolean;
   desc: string;
   tier: number;
 }
@@ -353,6 +355,10 @@ export interface PlayerState {
   meleeCd: number;
   meleeAngle: number;
   meleeHit: boolean;
+  /** Which swing is in flight: the knife's whip, the blade's sweep, or its slice. */
+  meleeKind: 'knife' | 'sweep' | 'slice';
+  /** The blade's sweep runs on its own clock, never the slice's. */
+  sweepCd: number;
   recoil: number;
   firing: number;
   kills: number;
@@ -365,7 +371,7 @@ export interface PlayerState {
   /** Crouched: slower, and quiet enough that nobody hears the footsteps. */
   crouch: boolean;
   crouchT: number;
-  /** Carrying the katana: the whip becomes a blade, and it rides his back. */
+  /** Owns THE BLADE: it rides his back sheathed, and rides the belt like any gun. */
   katana: boolean;
   /** How loud he is being, for the ears of the room. */
   moveNoise: number;

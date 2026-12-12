@@ -299,7 +299,7 @@ export class Game {
       fireCd: 0, reloadT: 0, reloadTotal: 0,
       dashT: 0, dashCd: 0, dashDirX: 1, dashDirY: 0,
       iFrames: 0, hitFlash: 0,
-      meleeT: 0, meleeCd: 0, meleeAngle: 0,
+      meleeT: 0, meleeCd: 0, meleeAngle: 0, meleeKind: 'knife', sweepCd: 0,
       recoil: 0, firing: 0,
       kills: 0, alive: true,
       focus: 3, focusActive: false,
@@ -1100,6 +1100,7 @@ export class Game {
     // Timers.
     if (p.fireCd > 0) p.fireCd -= dt;
     if (p.meleeCd > 0) p.meleeCd -= dt;
+    if (p.sweepCd > 0) p.sweepCd -= dt;
     if (p.iFrames > 0) p.iFrames -= dt;
     if (p.hitFlash > 0) p.hitFlash -= dt * 4;
     if (p.recoil > 0) p.recoil = damp(p.recoil, 0, 12, dt);
@@ -1121,18 +1122,23 @@ export class Game {
       this.startReload();
     }
 
-    // Melee.
-      if (p.meleeT > 0) {
-        p.meleeT -= dt;
-        if (!p.meleeHit && p.meleeT < 0.22) {
-          p.meleeHit = true;
-          this.doMeleeHit();
-        }
-      } else if (this.input.btn('melee') && p.meleeCd <= 0) {
-      p.meleeT = 0.3;
-      p.meleeCd = 0.46;
+    // Melee: the knife's whip with a gun in hand; the blade's slice when
+    // THE BLADE is the weapon he is holding.
+    if (p.meleeT > 0) {
+      p.meleeT -= dt;
+      if (!p.meleeHit && p.meleeT < 0.22) {
+        p.meleeHit = true;
+        if (p.meleeKind === 'sweep') this.doBladeSweep();
+        else if (p.meleeKind === 'slice') this.doBladeSlice();
+        else this.doMeleeHit();
+      }
+    } else if (this.input.btn('melee') && p.meleeCd <= 0) {
+      const blade = !!ws.def.blade;
+      p.meleeT = blade ? 0.38 : 0.3;
+      p.meleeCd = blade ? 0.95 : 0.46;
       p.meleeAngle = p.aim;
       p.meleeHit = false;
+      p.meleeKind = blade ? 'slice' : 'knife';
       this.audio.melee();
     }
 
@@ -1142,13 +1148,26 @@ export class Game {
     const clickEdge = this.input.wasPressed('Mouse0');
     const edge = st.auto ? firingNow : clickEdge || (firingNow && !this.firePrev);
     this.firePrev = firingNow;
-    const canFire = edge || (firingNow && st.auto);
-    if (canFire && p.fireCd <= 0 && p.reloadT <= 0 && p.meleeT <= 0) {
-      if (ws.mag > 0) this.fire(st);
-      else if (ws.reserve > 0) this.startReload();
-      else {
-        this.audio.dry();
-        p.fireCd = 0.3;
+    if (ws.def.blade) {
+      // THE BLADE, held: the left hand answers with a sweep — wide, quick,
+      // and it goes through everything in the arc. A question, not an answer.
+      if (edge && p.sweepCd <= 0 && p.meleeT <= 0 && p.reloadT <= 0) {
+        p.meleeT = 0.28;
+        p.sweepCd = 0.44;
+        p.meleeAngle = p.aim;
+        p.meleeHit = false;
+        p.meleeKind = 'sweep';
+        this.audio.melee();
+      }
+    } else {
+      const canFire = edge || (firingNow && st.auto);
+      if (canFire && p.fireCd <= 0 && p.reloadT <= 0 && p.meleeT <= 0) {
+        if (ws.mag > 0) this.fire(st);
+        else if (ws.reserve > 0) this.startReload();
+        else {
+          this.audio.dry();
+          p.fireCd = 0.3;
+        }
       }
     }
   }
@@ -1281,13 +1300,11 @@ export class Game {
 
   private doMeleeHit() {
     const p = this.player;
-    const reach = p.r * 2.9;
-    const arc = 1.5;
-    // The katana: longer, wider, twice the edge — and it goes through shields.
-    const katana = p.katana;
-    const reachK = katana ? p.r * 3.8 : reach;
-    const arcK = katana ? 1.9 : arc;
-    const dmgK = katana ? 105 : 62;
+    // The knife's whip: short, tight, and honest. THE BLADE has its own
+    // answers now — sweep and slice — and rides the belt instead.
+    const reachK = p.r * 2.9;
+    const arcK = 1.5;
+    const dmgK = 62;
     let hitAny = false;
     for (const e of this.enemies) {
       if (!e.alive) continue;
@@ -1301,24 +1318,117 @@ export class Game {
       e.stun = Math.max(e.stun, 0.75);
       e.knockX += Math.cos(a) * 420;
       e.knockY += Math.sin(a) * 420;
-      this.damageEnemy(e, dmgK * (this.tonicT > 0 ? 1.5 : 1), a, true, katana);
-      this.fx.sparks(e.x, e.y, a, katana ? 12 : 8, katana ? '#dfe8f6' : '#fff2c8', 1.1);
+      this.damageEnemy(e, dmgK * (this.tonicT > 0 ? 1.5 : 1), a, true, false);
+      this.fx.sparks(e.x, e.y, a, 8, '#fff2c8', 1.1);
     }
     // Whipping a prop breaks it.
     for (const pr of this.room.props) {
       if (pr.dead || !pr.destructible) continue;
       if (Math.hypot(pr.x - p.x, pr.y - p.y) < reachK + Math.max(pr.w, pr.h) / 2) {
-        this.hitProp(pr, katana ? 70 : 40, p.meleeAngle);
+        this.hitProp(pr, 40, p.meleeAngle);
       }
     }
     this.fx.ring(
       p.x + Math.cos(p.meleeAngle) * reachK * 0.6,
       p.y + Math.sin(p.meleeAngle) * reachK * 0.6,
-      katana ? 34 : 26, katana ? 'rgba(223,232,246,0.9)' : 'rgba(255,240,200,0.9)', 0.22,
+      26, 'rgba(255,240,200,0.9)', 0.22,
     );
     this.camera.addShake(hitAny ? 5 : 2);
     if (hitAny) {
       this.hitStop = Math.max(this.hitStop, 0.055);
+      this.audio.hit();
+      this.combo += 1;
+      this.comboT = 2.5 * this.mods.comboWindow;
+      this.bestCombo = Math.max(this.bestCombo, this.combo);
+    }
+  }
+
+  /**
+   * THE BLADE's sweep: a wide arc that answers to everyone in front of it.
+   * Cheap on damage — it is there to keep the room honest, not to end it.
+   */
+  private doBladeSweep() {
+    const p = this.player;
+    const reach = p.r * 3.9;
+    const arc = 2.15;
+    const dmg = 34 * (this.tonicT > 0 ? 1.5 : 1);
+    let hitAny = false;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.x - p.x, e.y - p.y);
+      if (d > reach + e.r) continue;
+      const a = angleTo(p.x, p.y, e.x, e.y);
+      let diff = Math.abs(((a - p.meleeAngle + Math.PI) % TAU) - Math.PI);
+      if (diff > Math.PI) diff = TAU - diff;
+      if (diff > arc) continue;
+      hitAny = true;
+      e.stun = Math.max(e.stun, 0.5);
+      e.knockX += Math.cos(a) * 300;
+      e.knockY += Math.sin(a) * 300;
+      this.damageEnemy(e, dmg, a, true, true);
+      this.fx.sparks(e.x, e.y, a, 8, '#dfe8f6', 1);
+    }
+    for (const pr of this.room.props) {
+      if (pr.dead || !pr.destructible) continue;
+      if (Math.hypot(pr.x - p.x, pr.y - p.y) < reach + Math.max(pr.w, pr.h) / 2) {
+        this.hitProp(pr, 45, p.meleeAngle);
+      }
+    }
+    this.fx.ring(
+      p.x + Math.cos(p.meleeAngle) * reach * 0.55,
+      p.y + Math.sin(p.meleeAngle) * reach * 0.55,
+      40, 'rgba(223,232,246,0.85)', 0.2,
+    );
+    this.camera.addShake(hitAny ? 3.5 : 1.5);
+    if (hitAny) {
+      this.hitStop = Math.max(this.hitStop, 0.045);
+      this.audio.hit();
+      this.combo += 1;
+      this.comboT = 2.5 * this.mods.comboWindow;
+      this.bestCombo = Math.max(this.bestCombo, this.combo);
+    }
+  }
+
+  /**
+   * THE BLADE's slice: one line, one answer. It goes through shields, and
+   * through the man behind the shield.
+   */
+  private doBladeSlice() {
+    const p = this.player;
+    const reach = p.r * 4.6;
+    const arc = 0.9;
+    const dmg = 130 * (this.tonicT > 0 ? 1.5 : 1);
+    let hitAny = false;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.x - p.x, e.y - p.y);
+      if (d > reach + e.r) continue;
+      const a = angleTo(p.x, p.y, e.x, e.y);
+      let diff = Math.abs(((a - p.meleeAngle + Math.PI) % TAU) - Math.PI);
+      if (diff > Math.PI) diff = TAU - diff;
+      if (diff > arc) continue;
+      hitAny = true;
+      e.stun = Math.max(e.stun, 0.9);
+      e.knockX += Math.cos(a) * 520;
+      e.knockY += Math.sin(a) * 520;
+      this.damageEnemy(e, dmg, a, true, true);
+      this.fx.sparks(e.x, e.y, a, 14, '#dfe8f6', 1.3);
+    }
+    for (const pr of this.room.props) {
+      if (pr.dead || !pr.destructible) continue;
+      if (Math.hypot(pr.x - p.x, pr.y - p.y) < reach + Math.max(pr.w, pr.h) / 2) {
+        this.hitProp(pr, 90, p.meleeAngle);
+      }
+    }
+    this.fx.ring(
+      p.x + Math.cos(p.meleeAngle) * reach * 0.65,
+      p.y + Math.sin(p.meleeAngle) * reach * 0.65,
+      46, 'rgba(223,232,246,0.95)', 0.26,
+    );
+    this.camera.addShake(hitAny ? 6 : 2.5);
+    this.camera.addPunch(0.05);
+    if (hitAny) {
+      this.hitStop = Math.max(this.hitStop, 0.06);
       this.audio.hit();
       this.combo += 1;
       this.comboT = 2.5 * this.mods.comboWindow;
@@ -2340,10 +2450,21 @@ export class Game {
         this.audio.coin();
         break;
       case 'katana': {
-        // The whip is retired. In its place: a blade that answers to a hand.
+        // THE BLADE is a weapon now, not an upgrade: it rides the belt like
+        // any other gun, and Q brings it out. A second blade is just score.
+        if (p.weapons.some((w) => w.def.blade)) {
+          this.score += 250;
+          this.fx.text(p.x, p.y - 40, 'ANOTHER EDGE', '#dfe8f6', 16);
+          this.audio.ui(true);
+          break;
+        }
+        p.weapons.push(makeWeapon('katana'));
+        p.slot = p.weapons.length - 1;
         p.katana = true;
-        this.fx.text(p.x, p.y - 40, 'KATANA', '#dfe8f6', 17);
-        this.fx.text(p.x, p.y - 62, 'the whip is retired', '#c9c6bd', 12);
+        this.gunsEver.add('katana');
+        localStorage.setItem('baba-yaga-guns', JSON.stringify([...this.gunsEver]));
+        this.fx.text(p.x, p.y - 40, 'THE BLADE', '#dfe8f6', 17);
+        this.fx.text(p.x, p.y - 62, 'L SWEEP · R SLICE', '#c9c6bd', 12);
         this.score += 200;
         this.audio.ui(true);
         this.unlock('katana');
@@ -2354,18 +2475,23 @@ export class Game {
         const ws = makeWeapon(id, 0.7, k.mods ?? []);
         pushKit(this.kit.guns, id);
         for (const m of ws.mods) if (!this.kit.mods.includes(m)) pushKit(this.kit.mods, m);
-        const dropped = p.weapons.length >= 2 ? p.weapons[p.slot] : null;
+        const gunCount = p.weapons.filter((w) => !w.def.blade).length;
         // The armoury ledger: every gun ever carried, across every run.
         this.gunsEver.add(id);
         localStorage.setItem('baba-yaga-guns', JSON.stringify([...this.gunsEver]));
         if (this.gunsEver.size >= 5) this.unlock('arsenal');
-        if (p.weapons.length < 2) {
+        if (gunCount < 2) {
           p.weapons.push(ws);
           p.slot = p.weapons.length - 1;
         } else {
           // Swap, never a vanish: the old gun lands where he was standing,
           // with its magazine still in it, and stays there for whoever wants it.
-          p.weapons[p.slot] = ws;
+          // THE BLADE keeps its slot — the swap never touches it.
+          const target = p.weapons[p.slot]?.def.blade
+            ? p.weapons.reduce((last, w, i) => (w.def.blade ? last : i), -1)
+            : p.slot;
+          const dropped = p.weapons[target];
+          p.weapons[target] = ws;
           const sameGun = dropped && dropped.def.id === id && !dropped.mods.length;
           if (sameGun) {
             // A like-for-like swap: the spare magazine goes back in the box.
@@ -2841,7 +2967,7 @@ export class Game {
           x: p.x, y: p.y, aim: p.aim, face: p.face, r: p.r * (1 - cr * 0.16),
           suit: JOHN, blood,
           kind: 'john',
-          gun: p.meleeT > 0 ? 'none' : (ws.def.sound === 'smg' ? 'smg' : ws.def.sound),
+          gun: p.meleeT > 0 || ws.def.blade ? 'none' : (ws.def.sound === 'smg' ? 'smg' : ws.def.sound),
           firing: p.firing,
           walkPhase: p.walkPhase,
           moving: Math.hypot(p.vx, p.vy) > 30,
@@ -2850,12 +2976,62 @@ export class Game {
           melee: p.meleeT > 0 ? 1 : 0,
           reload: p.reloadT > 0 && p.reloadTotal > 0
             ? clamp(1 - Math.abs(p.reloadT / p.reloadTotal - 0.5) * 2, 0, 1) : 0,
-          whip: p.meleeT > 0 ? clamp(p.meleeT / 0.22, 0, 1) : 0,
+          whip: p.meleeT > 0 && !ws.def.blade ? clamp(p.meleeT / 0.22, 0, 1) : 0,
           suppressed: ws.mods.some((m) => attachmentById(m)?.id === 'supp'),
           rim: '#ffe6b8',
           crouch: cr,
-          katana: p.katana,
+          katana: p.katana && !ws.def.blade,
         });
+        // THE BLADE, held: steel in his hand. At rest it rides low; through a
+        // swing it arcs across the aim — a sweep travels the whole arc, a
+        // slice stays on the line.
+        if (ws.def.blade && p.alive) {
+          const hx = p.x + Math.cos(p.aim) * p.r * 1.1;
+          const hy = p.y + Math.sin(p.aim) * p.r * 1.1;
+          let ba: number;
+          let swept = 0;
+          if (p.meleeT > 0) {
+            const k = clamp(p.meleeT / (p.meleeKind === 'slice' ? 0.38 : 0.28), 0, 1);
+            if (p.meleeKind === 'slice') {
+              ba = p.meleeAngle + (k - 0.5) * 0.5;
+            } else {
+              ba = p.meleeAngle + (1 - k) * 2.2 - 1.1;
+              swept = k;
+            }
+          } else {
+            ba = p.aim + 0.85;
+          }
+          const len = p.r * 3.1;
+          ctx.save();
+          if (swept > 0) {
+            // The light the sweep drags behind it.
+            ctx.globalAlpha = 0.22 * swept;
+            ctx.strokeStyle = '#dfe8f6';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, len * 0.92, p.meleeAngle + 1.1, ba, true);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+          }
+          ctx.strokeStyle = '#dfe8f6';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(hx, hy);
+          ctx.lineTo(hx + Math.cos(ba) * len, hy + Math.sin(ba) * len);
+          ctx.stroke();
+          // The hilt: a dark wrap and a gold collar.
+          ctx.strokeStyle = '#23252e';
+          ctx.lineWidth = 3.4;
+          ctx.beginPath();
+          ctx.moveTo(hx - Math.cos(ba) * 5, hy - Math.sin(ba) * 5);
+          ctx.lineTo(hx + Math.cos(ba) * 4, hy + Math.sin(ba) * 4);
+          ctx.stroke();
+          ctx.fillStyle = '#c9a24a';
+          ctx.beginPath();
+          ctx.arc(hx + Math.cos(ba) * 4.5, hy + Math.sin(ba) * 4.5, 1.8, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+        }
         if (p.iFrames > 0 && p.alive) {
           ctx.save();
           ctx.globalAlpha = 0.35 + Math.sin(time * 30) * 0.15;
@@ -3904,32 +4080,39 @@ export class Game {
         { size: 10, color: '#8fd6e6', align: 'center', spacing: '2px' },
       );
     }
-    // magazine pips
-    const pipW = Math.min(11, (narrow ? 120 : 240) / Math.max(1, cap));
-    const totalW = cap * pipW;
-    let sx = wx - totalW / 2;
-    for (let i = 0; i < cap; i++) {
-      ctx.save();
-      ctx.fillStyle = i < ws.mag ? '#f2d98a' : 'rgba(255,255,255,0.14)';
-      ctx.fillRect(sx, wy, pipW - 2.5, 12);
-      ctx.restore();
-      sx += pipW;
-    }
-    this.text(ctx, `${ws.mag} / ${ws.reserve}`, wx + totalW / 2 + 16, wy + 11, { size: 14, color: '#c9c6bd', spacing: '1px' });
+    if (ws.def.blade) {
+      // The blade carries no magazine: it carries instructions.
+      this.text(ctx, 'L  SWEEP      R  SLICE', wx, wy + 10, {
+        size: 12, color: '#dfe8f6', align: 'center', spacing: '2px',
+      });
+    } else {
+      // magazine pips
+      const pipW = Math.min(11, (narrow ? 120 : 240) / Math.max(1, cap));
+      const totalW = cap * pipW;
+      let sx = wx - totalW / 2;
+      for (let i = 0; i < cap; i++) {
+        ctx.save();
+        ctx.fillStyle = i < ws.mag ? '#f2d98a' : 'rgba(255,255,255,0.14)';
+        ctx.fillRect(sx, wy, pipW - 2.5, 12);
+        ctx.restore();
+        sx += pipW;
+      }
+      this.text(ctx, `${ws.mag} / ${ws.reserve}`, wx + totalW / 2 + 16, wy + 11, { size: 14, color: '#c9c6bd', spacing: '1px' });
 
-    if (p.reloadT > 0) {
-      const k = 1 - p.reloadT / p.reloadTotal;
-      ctx.save();
-      ctx.fillStyle = 'rgba(255,255,255,0.14)';
-      roundRect(ctx, wx - 90, wy + 20, 180, 6, 3);
-      ctx.fill();
-      ctx.fillStyle = '#8fd694';
-      roundRect(ctx, wx - 90, wy + 20, 180 * k, 6, 3);
-      ctx.fill();
-      ctx.restore();
-      this.text(ctx, 'RELOADING', wx, wy + 42, { size: 11, color: '#8fd694', align: 'center', spacing: '3px' });
-    } else if (ws.mag === 0 && ws.reserve === 0) {
-      this.text(ctx, 'EMPTY — WHIP HIM', wx, wy + 34, { size: 12, color: '#ff8f6a', align: 'center', spacing: '2px' });
+      if (p.reloadT > 0) {
+        const k = 1 - p.reloadT / p.reloadTotal;
+        ctx.save();
+        ctx.fillStyle = 'rgba(255,255,255,0.14)';
+        roundRect(ctx, wx - 90, wy + 20, 180, 6, 3);
+        ctx.fill();
+        ctx.fillStyle = '#8fd694';
+        roundRect(ctx, wx - 90, wy + 20, 180 * k, 6, 3);
+        ctx.fill();
+        ctx.restore();
+        this.text(ctx, 'RELOADING', wx, wy + 42, { size: 11, color: '#8fd694', align: 'center', spacing: '3px' });
+      } else if (ws.mag === 0 && ws.reserve === 0) {
+        this.text(ctx, 'EMPTY — WHIP HIM', wx, wy + 34, { size: 12, color: '#ff8f6a', align: 'center', spacing: '2px' });
+      }
     }
 
     // weapon slots
@@ -4294,6 +4477,7 @@ export class Game {
       ['AIM', 'MOUSE'],
       ['FIRE', 'LEFT CLICK'],
       ['PISTOL WHIP', 'RIGHT CLICK / F'],
+      ['THE BLADE', 'L SWEEP · R SLICE'],
       ['KNEE SLIDE (I-FRAMES)', 'SHIFT / SPACE'],
       ['CROUCH (QUIET FEET)', 'C / CTRL'],
       ['RELOAD', 'R'],
@@ -4310,7 +4494,7 @@ export class Game {
       const cols = this.vw >= 860 ? 3 : 2;
       const short = cols === 2;
       // Compact labels so a narrow window never collides columns.
-      const shortLabels = ['MOVE', 'AIM', 'FIRE', 'WHIP', 'KNEE', 'CROUCH', 'RELOAD', 'SWAP', 'PICK', 'FOCUS', 'JOB 3D', 'SHELF', 'PAUSE', 'VOL', 'SEED'];
+      const shortLabels = ['MOVE', 'AIM', 'FIRE', 'WHIP', 'BLADE', 'KNEE', 'CROUCH', 'RELOAD', 'SWAP', 'PICK', 'FOCUS', 'JOB 3D', 'SHELF', 'PAUSE', 'VOL', 'SEED'];
       const gridW = Math.min(this.vw - 24, cols * 330);
       const gx = cx - gridW / 2;
       const colW = gridW / cols;
