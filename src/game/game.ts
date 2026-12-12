@@ -120,6 +120,9 @@ export class Game {
   footSide = 1;
   /** Sand-dust timing: how long since the last puff behind his heels. */
   dustT = 0;
+  /** Daisy's paw prints: distance walked and which paw next. */
+  dogFootDist = 0;
+  dogFootSide = 1;
   /** The dash-echo clock: the suit leaves ghosts behind it. */
   private dashGhostT = 0;
   /** The wraith's veil clock: the blink leaves a pale echo behind it. */
@@ -2786,6 +2789,21 @@ export class Game {
       d.face = dampAngle(d.face, Math.atan2(dy, dx), 12, dt);
     }
     d.barkCd -= dt;
+    // Her paws write where she has gone, the same as the suit's footprints.
+    if (moving && this.decals) {
+      this.dogFootDist += dd;
+      if (this.dogFootDist > 26) {
+        this.dogFootDist = 0;
+        this.dogFootSide *= -1;
+        const dir = Math.atan2(dy, dx);
+        const off = this.dogFootSide * 4;
+        this.decals?.step(
+          d.x + Math.cos(dir + Math.PI / 2) * off,
+          d.y + Math.sin(dir + Math.PI / 2) * off,
+          dir,
+        );
+      }
+    }
     if (d.barkCd <= 0) {
       // Bark: nearby enemies turn around and lose their nerve.
       let someone = false;
