@@ -1668,6 +1668,33 @@ test('the belt takes a sidearm after the blade', async ({ page }) => {
   expect(res.slots, 'the blade rides beside two guns').toBe(3);
 });
 
+test('the dog turns a room around with one bark', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    g.hasDaisy = true;
+    g.enemies.forEach((o: any) => { o.alive = false; });
+    // A gunner twenty pixels from the dog's future position, aiming at Kane.
+    g.spawnEnemyFor('gunner', p.x + 40, p.y, Math.PI);
+    const e = g.enemies[g.enemies.length - 1];
+    g.daisy.x = e.x + 60;
+    g.daisy.y = e.y;
+    g.daisy.barkCd = 0;
+    const before = { aim: e.aim };
+    g.updateDaisy(0.016);
+    const after = { aim: e.aim, stun: e.stun, lastSeenX: e.lastSeenX, dogX: g.daisy.x };
+    return { before, after };
+  });
+  expect(res.after.stun, 'the bark holds him').toBeGreaterThan(1);
+  expect(res.after.aim, 'he looks at the dog, not at you').not.toBe(res.before.aim);
+  expect(res.after.lastSeenX, 'and you are only a rumour now').toBeLessThan(res.after.dogX + 90);
+});
+
 test('the espresso buys fast hands', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);

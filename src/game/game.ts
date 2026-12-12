@@ -2750,6 +2750,12 @@ export class Game {
         if (Math.hypot(e.x - d.x, e.y - d.y) < 210) {
           e.stun = Math.max(e.stun, 1.1);
           e.cd = Math.max(e.cd, 0.8);
+          // The turn: he looks at the dog instead of at you, and the last
+          // place he had you becomes a rumour until the bark wears off.
+          e.aim = Math.atan2(d.y - e.y, d.x - e.x);
+          e.face = e.aim;
+          e.lastSeenX = d.x + (Math.random() - 0.5) * 160;
+          e.lastSeenY = d.y + (Math.random() - 0.5) * 160;
           someone = true;
         }
       }
