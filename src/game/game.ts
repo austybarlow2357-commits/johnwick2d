@@ -72,6 +72,7 @@ const ACHIEVEMENTS = [
   { id: 'kata-10', name: 'GUN KATA ×10', sub: 'ten in one breath' },
   { id: 'regular', name: 'A REGULAR', sub: 'ten runs at the Continental' },
   { id: 'gilded', name: 'THE GOLD ROOM', sub: 'everything it holds is worth more' },
+  { id: 'venice', name: 'THE DOWRY', sub: 'venice, and its snow' },
 ];
 
 /** Each boss wears his own suit. */
@@ -378,6 +379,7 @@ export class Game {
     // Each biome gets its own key and tempo: the score travels with him.
     this.audio.setBiome(r.biome.id);
     if (r.gilded) this.unlock('gilded');
+    if (r.biome.id === 'venice') this.unlock('venice');
     this.decals = new DecalLayer(r.w, r.h, (this.seed + this.roomIndex * 31) >>> 0);
     this.camera.setRoom(r.w, r.h);
     this.player.x = r.w / 2;

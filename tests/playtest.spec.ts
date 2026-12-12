@@ -1105,12 +1105,14 @@ test('the fifth hotel is Venice, and it snows', async ({ page }) => {
       biome: r.biome.id,
       weather: r.biome.weather ?? null,
       names: r.biome.name,
+      trophy: g.ach.has('venice'),
     };
   });
   expect(cycle.floor).toBe(5);
   expect(cycle.biome).toBe('venice');
   expect(cycle.weather).toBe('snow');
   expect(cycle.names).toContain('VENICE');
+  expect(cycle.trophy, 'reaching Venice wins THE DOWRY').toBe(true);
 });
 
 test('death is a beat of slow motion, not a cut', async ({ page }) => {
