@@ -108,6 +108,9 @@ Systems that matter:
   counts the parry, and the thimble counts it double.
 - **Espresso.** Fast hands on a timer — the cup steams, the dash echoes tint, and the
   gunner's sidearm drops ride the katana's runs.
+- **Daisy.** The dog is inside: she walks the rooms, bites the hosts, and leaves paw
+  prints. One bark turns a room around, and the ledger counts every one.
+- **THE SHOP DOG.** On the title screen, a corgi walks the edge — the shop has a dog.
 
 ### What you find
 
