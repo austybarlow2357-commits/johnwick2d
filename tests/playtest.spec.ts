@@ -876,6 +876,7 @@ test('the longest gun kata is remembered across runs', async ({ page }) => {
     const g: any = window.__game;
     g.bestCombo = 9;
     g.markers = 0;
+    g.saves = 0;
     g.player.iFrames = 0;
     g.hurtPlayer(999, 0);
   });
@@ -1172,6 +1173,7 @@ test('death is a beat of slow motion, not a cut', async ({ page }) => {
     g.player.dashT = 0;
     // The bot may have pocketed a MARKER on the way here; death gets no saves.
     g.markers = 0;
+    g.saves = 0;
     g.hurtPlayer(5, 0);
     return { state: g.state, slowScale: g.slowScale, dyingT: g.dyingT };
   });
@@ -1325,6 +1327,7 @@ test('the game-over screen leads home, by key and by tap', async ({ browser }) =
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
     g.markers = 0;
+    g.saves = 0;
     g.player.hp = 1;
     g.player.iFrames = 0;
     g.player.dashT = 0;
@@ -1380,6 +1383,7 @@ test('the record is kept per difficulty', async ({ page }) => {
     const g: any = window.__game;
     g.score = 900;
     g.markers = 0;
+    g.saves = 0;
     g.player.hp = 1;
     g.player.iFrames = 0;
     g.player.dashT = 0;
@@ -1454,6 +1458,7 @@ test('the death sentence names what ended the run', async ({ page }) => {
     const e = g.enemies[g.enemies.length - 1];
     g.enemies.forEach((o: any) => { if (o !== e) o.alive = false; });
     e.state = 'seek';
+    g.saves = 0;
     g.player.hp = 1;
     g.player.iFrames = 0;
     g.player.dashT = 0;
