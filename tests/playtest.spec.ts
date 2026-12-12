@@ -1484,6 +1484,32 @@ test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', 
   expect(kind, 'the left hand answers with a sweep').toBe('sweep');
 });
 
+test('the boss bar marks the last third', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    // The Cleaner, hurt past the last third.
+    g.enemies.forEach((o: any) => { o.alive = false; });
+    g.spawnEnemyFor('boss', 200, 200, Math.PI);
+    const boss = g.enemies[g.enemies.length - 1];
+    boss.hp = Math.floor(boss.maxHp * 0.3);
+    const before = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    g.draw();
+    const after = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    let changed = 0;
+    for (let i = 0; i < after.length; i += 4) {
+      if (Math.abs(after[i] - before[i]) + Math.abs(after[i + 1] - before[i + 1]) + Math.abs(after[i + 2] - before[i + 2]) > 24) changed++;
+    }
+    return { changed, hp: boss.hp, maxHp: boss.maxHp };
+  });
+  console.log('BOSS DIAG', JSON.stringify(res));
+  expect(res.changed, 'the hurt line paints the bar').toBeGreaterThan(300);
+});
+
 test('ROOM CLEAR names the room and the time it took', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);

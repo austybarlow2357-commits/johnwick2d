@@ -4053,9 +4053,21 @@ export class Game {
       ctx.fillStyle = '#8d1f24';
       roundRect(ctx, x, 29, w * clamp(boss.hp / boss.maxHp, 0, 1), 14, 5);
       ctx.fill();
+      // The hurt line: a white tick at the last third, so you can see the
+      // boss's last stand coming before it happens.
+      if (boss.hp <= boss.maxHp * 0.34) {
+        ctx.fillStyle = 'rgba(242,217,138,0.85)';
+        ctx.fillRect(x + w * 0.33, 27, 2, 18);
+      }
       ctx.restore();
       const bossName = ENEMIES[boss.kind].name;
       this.text(ctx, bossName, this.vw / 2, 22, { size: 12, color: '#e8b54a', align: 'center', spacing: '4px' });
+      // The last-third warning, under the name: the boss's phase one over.
+      if (boss.hp <= boss.maxHp * 0.34) {
+        this.text(ctx, 'HURTING  ·  THE LAST THIRD', this.vw / 2, 58, {
+          size: 10, color: '#ff8f6a', align: 'center', spacing: '3px',
+        });
+      }
     }
 
     // --- bottom left: suit, markers, dash, focus ---
