@@ -176,6 +176,9 @@ public class Hud : MonoBehaviour
     feedT[0] = 3f;
   }
 
+  /// <summary>Barks the dog has landed this job: the ledger counts every one.</summary>
+  public int barks;
+
   /// <summary>The names still in the feed, newest first, pipe-separated.</summary>
   public string FeedJoined()
   {

@@ -640,6 +640,7 @@ public class JobGame : MonoBehaviour
     hud.End(title,
       "SCORE " + score + "\nBEST " + best + "\nWAVES " + (wave + 1) + " / 5"
       + "\nYOUR KILLS " + kills + "\nDAISY'S KILLS " + daisyKills
+      + "\nBARKS " + hud.barks
       + "\nBEST GUN KATA ×" + Mathf.Max(1, maxCombo),
       "Q — THE LOBBY  ·  R — RUN IT AGAIN");
   }

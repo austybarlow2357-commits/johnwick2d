@@ -93,6 +93,7 @@ public class Daisy : MonoBehaviour
         chase.Damage(2, true);
         biteCd = 0.85f;
         game.hud.Callout("BARK");
+        game.hud.barks++;
       }
     }
     else
