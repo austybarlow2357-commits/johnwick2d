@@ -4005,6 +4005,11 @@ export class Game {
     const left = this.remainingEnemies();
     if (left > 0 && this.state === 'playing') {
       this.text(ctx, `${left} LEFT`, 26, 86, { size: 13, color: '#ff8f6a', spacing: '2px' });
+      // The wave ledger: how far into the room's waves you are.
+      if (this.room.waves.length > 1) {
+        this.text(ctx, `WAVE ${Math.min(this.room.wavesSpawned, this.room.waves.length)}/${this.room.waves.length}`,
+          26, 106, { size: 11, color: '#9aa0ad', spacing: '2px' });
+      }
     } else if (this.room.cleared) {
       this.text(ctx, 'CLEARED', 26, 86, { size: 13, color: '#8fd694', spacing: '2px' });
     }

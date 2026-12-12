@@ -1484,6 +1484,35 @@ test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', 
   expect(kind, 'the left hand answers with a sweep').toBe('sweep');
 });
 
+test('the room shows its wave ledger', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    // Two waves in play, one spawned, one left on the field.
+    g.room.waves = [{ spawns: [{ kind: 'rusher', x: 100, y: 100, dx: 0, dy: 0 }], delay: 1 },
+      { spawns: [], delay: 1 }];
+    g.room.wavesSpawned = 1;
+    g.room.cleared = false;
+    g.enemies.forEach((o: any) => { o.alive = false; });
+    g.spawnEnemyFor('rusher', 200, 200, Math.PI);
+    const before = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    g.draw();
+    const after = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    let changed = 0;
+    for (let i = 0; i < after.length; i += 4) {
+      if (Math.abs(after[i] - before[i]) + Math.abs(after[i + 1] - before[i + 1]) + Math.abs(after[i + 2] - before[i + 2]) > 24) changed++;
+    }
+    return { changed, waves: g.room.waves.length };
+  });
+  console.log('WAVE DIAG', JSON.stringify(res));
+  expect(res.waves, 'two waves make a ledger worth reading').toBe(2);
+  expect(res.changed, 'the WAVE 1/2 line paints the HUD').toBeGreaterThan(60);
+});
+
 test('the boss bar marks the last third', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
