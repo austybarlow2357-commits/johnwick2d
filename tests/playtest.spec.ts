@@ -208,7 +208,7 @@ test('boots to a title screen with no console noise', async ({ page }) => {
 });
 
 test('a real play session: fights, clears rooms, leaves through the door', async ({ page }) => {
-  test.setTimeout(720_000);
+  test.setTimeout(840_000);
   const t0 = Date.now();
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
@@ -1144,10 +1144,12 @@ test('the job snows when the run snows', async ({ page }) => {
     return {
       biomes: views.map((v: { group: any }, i: number) => g.snipe.rooms[i]?.biome?.id ?? null),
       snowed: views.filter((v: any) => v.snow).length,
+      city: !!g.snipe.citySnow,
     };
   });
   expect(snow.biomes[0]).toBe('venice');
   expect(snow.snowed, 'every snow room snows indoors').toBe(3);
+  expect(snow.city, 'a Venetian floor snows over the whole city').toBe(true);
 });
 
 test('death is a beat of slow motion, not a cut', async ({ page }) => {

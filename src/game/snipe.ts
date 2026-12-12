@@ -122,6 +122,8 @@ export class SnipeJob {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private roomViews: RoomView[] = [];
+  /** The same weather, but over the whole city. */
+  private citySnow: { pts: THREE.Points; vel: Float32Array; phase: Float32Array } | null = null;
   private raycaster = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private camBase = new THREE.Vector3();
@@ -305,6 +307,29 @@ export class SnipeJob {
 
     // The rooms themselves.
     this.rooms.forEach((room, i) => this.buildRoom(room, i, totalW));
+
+    // A Venetian floor snows over the whole city, not just the rooms.
+    if (this.rooms.every((r) => r.biome.weather === 'snow')) {
+      const n = 420;
+      const pos = new Float32Array(n * 3);
+      const vel = new Float32Array(n);
+      const phase = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        pos[i * 3] = (Math.random() - 0.5) * (totalW + 700);
+        pos[i * 3 + 1] = Math.random() * (RH + 240);
+        pos[i * 3 + 2] = -RD + Math.random() * (RD + 420);
+        vel[i] = 34 + Math.random() * 52;
+        phase[i] = Math.random() * TAU;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const pts = new THREE.Points(
+        geo,
+        new THREE.PointsMaterial({ color: 0xe8eefc, size: 2.6, sizeAttenuation: true, transparent: true, opacity: 0.7, depthWrite: false }),
+      );
+      this.scene.add(pts);
+      this.citySnow = { pts, vel, phase };
+    }
 
     // Cornice + sign over the middle.
     const sign = new THREE.Mesh(
@@ -884,6 +909,18 @@ export class SnipeJob {
         arr[i * 3 + 1] -= s.vel[i] * dt;
         arr[i * 3] += Math.sin(t * 0.9 + s.phase[i]) * dt * 7;
         if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = RH;
+      }
+      attr.needsUpdate = true;
+    }
+    // And over the city: the whole night snows when the floor is Venetian.
+    const c = this.citySnow;
+    if (c) {
+      const attr = c.pts.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < c.vel.length; i++) {
+        arr[i * 3 + 1] -= c.vel[i] * dt;
+        arr[i * 3] += Math.sin(t * 0.7 + c.phase[i]) * dt * 9;
+        if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = RH + 240;
       }
       attr.needsUpdate = true;
     }
