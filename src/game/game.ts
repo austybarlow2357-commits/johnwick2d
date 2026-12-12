@@ -3096,6 +3096,9 @@ export class Game {
 
     ctx.restore();
 
+    // The blade's sweep light rides in world space, with the player.
+    this.drawBladeArc(ctx);
+
     this.drawScreenFx(ctx);
     this.drawExitArrow(ctx, performance.now() / 1000);
     this.drawEnemyMarkers(ctx);
@@ -3112,6 +3115,46 @@ export class Game {
     ctx.save();
     ctx.fillStyle = `rgba(6,7,11,${k * 0.96})`;
     ctx.fillRect(0, 0, this.vw, this.vh);
+    ctx.restore();
+  }
+
+  /**
+   * The light the blade drags: a crescent along the swing arc, fading as
+   * the swing ends. The sweep sweeps; the slice cuts a line.
+   */
+  private drawBladeArc(ctx: CanvasRenderingContext2D) {
+    const p = this.player;
+    if (p.meleeT <= 0 || p.meleeKind === 'knife') return;
+    const slice = p.meleeKind === 'slice';
+    const k = clamp(p.meleeT / (slice ? 0.38 : 0.28), 0, 1);
+    const arc = slice ? 0.9 : 2.15;
+    const reach = p.r * (slice ? 4.6 : 3.9);
+    const cam = this.camera;
+    ctx.save();
+    // Re-apply the camera transform: this rides after the restore, so the
+    // canvas is back in screen space and the arc would otherwise land in the
+    // wrong corner.
+    cam.apply(ctx, this.dpr);
+    ctx.globalAlpha = k * (slice ? 0.75 : 0.6);
+    ctx.strokeStyle = '#eef4fc';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (slice) {
+      // The slice: a line straight down the cut.
+      const hx = p.x + Math.cos(p.meleeAngle) * p.r;
+      const hy = p.y + Math.sin(p.meleeAngle) * p.r;
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(hx + Math.cos(p.meleeAngle) * reach, hy + Math.sin(p.meleeAngle) * reach);
+    } else {
+      // The sweep: a crescent from the far edge, opening as the swing ends.
+      ctx.arc(p.x, p.y, reach * 0.92, p.meleeAngle - arc, p.meleeAngle + arc, false);
+    }
+    ctx.lineWidth = slice ? 6 : 8;
+    ctx.stroke();
+    // The soft bloom under it.
+    ctx.globalAlpha = k * k * 0.45;
+    ctx.lineWidth = slice ? 11 : 15;
+    ctx.stroke();
     ctx.restore();
   }
 

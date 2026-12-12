@@ -1,0 +1,23 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
+const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
+await p.goto('http://127.0.0.1:4173/?auto=1');
+await p.waitForFunction(() => window.__game?.state === 'playing');
+const res = await p.evaluate(() => {
+  const g = window.__game;
+  const q = g.player;
+  g.collect({ kind: 'katana', x: q.x, y: q.y, vx: 0, vy: 0, t: 0, value: 150 });
+  const blade = q.weapons.find(w => w.def.blade);
+  q.slot = q.weapons.indexOf(blade);
+  g.enemies.forEach(o => { o.alive = false; });
+  q.meleeT = 0.28;
+  q.sweepCd = 0.44;
+  q.meleeAngle = q.aim;
+  q.meleeKind = 'sweep';
+  g.doBladeSweep();
+  g.draw();
+  return { meleeT: q.meleeT, kind: q.meleeKind };
+});
+await p.screenshot({ path: 'shots/blade-arc.png' });
+console.log(JSON.stringify(res));
+await b.close();

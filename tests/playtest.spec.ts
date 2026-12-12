@@ -1484,6 +1484,53 @@ test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', 
   expect(kind, 'the left hand answers with a sweep').toBe('sweep');
 });
 
+test('THE BLADE sweeps a crescent of light behind it', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  // Park a sweep mid-swing and measure what the frame actually paints.
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const q = g.player;
+    g.collect({ kind: 'katana', x: q.x, y: q.y, vx: 0, vy: 0, t: 0, value: 150 });
+    const blade = q.weapons.find((w: any) => w.def.blade);
+    q.slot = q.weapons.indexOf(blade);
+    g.enemies.forEach((o: any) => { o.alive = false; });
+    q.meleeT = 0.28;
+    q.sweepCd = 0.44;
+    q.meleeAngle = q.aim;
+    q.meleeKind = 'sweep';
+    const before = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    g.draw();
+    const after = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    let changed = 0;
+    for (let i = 0; i < after.length; i += 4) {
+      if (Math.abs(after[i] - before[i]) + Math.abs(after[i + 1] - before[i + 1]) + Math.abs(after[i + 2] - before[i + 2]) > 24) changed++;
+    }
+    return { changed, meleeT: q.meleeT, kind: q.meleeKind };
+  });
+  console.log('ARC DIAG', JSON.stringify(res));
+  expect(res.changed, 'the crescent paints the floor').toBeGreaterThan(500);
+
+  // And it fades: with the swing over, the same frame paints nothing new.
+  const faded = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.player.meleeT = 0;
+    const before = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    g.draw();
+    const after = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    let changed = 0;
+    for (let i = 0; i < after.length; i += 4) {
+      if (Math.abs(after[i] - before[i]) + Math.abs(after[i + 1] - before[i + 1]) + Math.abs(after[i + 2] - before[i + 2]) > 24) changed++;
+    }
+    return changed;
+  });
+  expect(faded, 'the light goes with the swing').toBeLessThan(res.changed);
+});
+
 test('the dash leaves ghosts behind it', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
