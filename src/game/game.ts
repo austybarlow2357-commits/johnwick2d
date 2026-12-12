@@ -124,6 +124,9 @@ export class Game {
   private dashGhostT = 0;
   /** The wraith's veil clock: the blink leaves a pale echo behind it. */
   private wraithGhostT = 0;
+  /** The shop dog on the title screen: where she is, and which way she walks. */
+  private titleDogX = -80;
+  private titleDogFace = 1;
 
   state: GameState = 'title';
   /** The 3D tower job, when it is running. */
@@ -527,6 +530,11 @@ export class Game {
 
   private updateTitle(dt: number) {
     this.titleT += dt;
+    // The shop dog walks the title edge: back and forth along the bottom, at
+    // a pace that never quite catches the player's eye.
+    this.titleDogX += 46 * dt * this.titleDogFace;
+    if (this.titleDogX > this.vw - 40) this.titleDogFace = -1;
+    if (this.titleDogX < 40) this.titleDogFace = 1;
     if (this.seedCopiedT > 0) this.seedCopiedT = Math.max(0, this.seedCopiedT - dt);
     this.camera.update(dt, { x: this.player.x, y: this.player.y });
     this.camera.setZoomBias(Math.sin(this.titleT * 0.3) * 0.02);
@@ -4867,6 +4875,10 @@ export class Game {
     const pulse = 0.55 + Math.sin(t * 3) * 0.35;
     const promptText = this.vw < 700 ? 'TAP A BUTTON TO BEGIN' : 'CLICK A BUTTON  ·  ENTER STARTS THE SELECTED ONE';
     this.text(ctx, promptText, cx, L.promptY, { size: 13 * Math.max(L.s, 0.85), color: '#f4f2ea', align: 'center', spacing: '3px', alpha: pulse });
+
+    // The shop dog walks the title edge: a small corgi crossing the floor,
+    // wagging, purely for the eye. She never blocks a button.
+    drawCorgi(ctx, this.titleDogX, this.vh - 16, this.titleDogFace > 0 ? 0 : Math.PI, t, true);
 
     const lines: [string, string][] = [
       ['MOVE', 'W A S D'],
