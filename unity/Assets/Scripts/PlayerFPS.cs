@@ -77,7 +77,8 @@ public class PlayerFPS : MonoBehaviour
 
     Vector2 move = dir;
     lastMove = dir;
-    float speed = 24f;
+    // The espresso buys fast feet, the same as the 2D run.
+    float speed = 24f * (espressoT > 0 ? 1.18f : 1f);
     if (dashT > 0)
     {
       move = dashDir;
