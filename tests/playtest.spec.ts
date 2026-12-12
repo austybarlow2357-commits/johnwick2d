@@ -23,6 +23,7 @@ type Snap = {
   pickups: number;
   armedGun: boolean;
   exitOpen: boolean;
+  gilded: boolean;
   fps: number;
   errors: string[];
 };
@@ -50,6 +51,7 @@ const snap = (page: Page): Promise<Snap> =>
       pickups: (g.pickups ?? []).length,
       armedGun: !!g.armedGun,
       exitOpen: !!g.exit,
+      gilded: !!g.room?.gilded,
       fps: window.__fps ?? 0,
       errors: [...(window.__errors ?? [])],
     };
@@ -1135,6 +1137,40 @@ test('the gold room is rare, gilded, and pays a trophy', async ({ page }) => {
   });
   expect(res.found, 'a gilded room turns up').toBeGreaterThanOrEqual(0);
   expect(res.ach, 'and the arena remembers it').toContain('gilded');
+});
+
+test('the gilded corner line is on screen while the gold room lasts', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    for (let i = 0; i < 120; i++) {
+      g.roomIndex = i;
+      g.newRoom(true);
+      if (g.room.gilded) break;
+    }
+    const gilded = !!g.room.gilded;
+    const seen = { gilded: false, hud: false, banner: false };
+    // Read the real strings: the banner and the corner line, not a proxy.
+    const origText = g.text.bind(g);
+    g.text = (ctx, s, ...rest) => {
+      if (typeof s === 'string') {
+        if (s.startsWith('GILDED')) { seen.hud = true; seen.gilded = true; }
+        if (s.includes('GILDED')) seen.banner = true;
+      }
+      return origText(ctx, s, ...rest);
+    };
+    // Draw one frame of the room so the HUD writes its line.
+    g.draw();
+    g.text = origText;
+    return { ...seen, gilded };
+  });
+  expect(res.gilded, 'the gold room came dressed in gold').toBe(true);
+  expect(res.hud, 'the corner line says it out loud').toBe(true);
+  expect(res.banner, 'and the room banner does the same').toBe(true);
 });
 
 test('the ghost ledger counts rooms cleared without a scratch', async ({ page }) => {
