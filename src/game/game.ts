@@ -166,6 +166,8 @@ export class Game {
   newBest = false;
   /** Lifetime totals across every run, persisted so the arena remembers you. */
   careerRuns = 0;
+  /** Rooms cleared without taking a single hit, across every run. */
+  careerGhost = 0;
   careerKills = 0;
   careerDeepest = 0;
   /** The longest gun kata ever chained, across every run. */
@@ -239,6 +241,7 @@ export class Game {
     this.seed = seedParam ? hashString(seedParam) : (Math.floor(Math.random() * 1e9) >>> 0);
     this.seedText = seedParam ?? formatSeed(this.seed);
     this.careerRuns = Number(localStorage.getItem('baba-yaga-runs') ?? 0) || 0;
+    this.careerGhost = Number(localStorage.getItem('baba-yaga-ghost') ?? 0) || 0;
     this.careerKills = Number(localStorage.getItem('baba-yaga-kills') ?? 0) || 0;
     this.careerDeepest = Number(localStorage.getItem('baba-yaga-deepest') ?? 0) || 0;
     this.careerBestKata = Number(localStorage.getItem('baba-yaga-kata') ?? 0) || 0;
@@ -2616,6 +2619,7 @@ export class Game {
         this.careerDeepest = Math.max(this.careerDeepest, this.room.floor);
         this.careerBestKata = Math.max(this.careerBestKata, this.bestCombo);
         localStorage.setItem('baba-yaga-runs', String(this.careerRuns));
+        localStorage.setItem('baba-yaga-ghost', String(this.careerGhost));
         localStorage.setItem('baba-yaga-kills', String(this.careerKills));
         localStorage.setItem('baba-yaga-deepest', String(this.careerDeepest));
         localStorage.setItem('baba-yaga-kata', String(this.careerBestKata));
@@ -2663,6 +2667,8 @@ export class Game {
         this.fx.text(this.player.x, this.player.y - 50, 'GILDED  +150', '#f2d98a', 18);
       }
       if (r.damageTaken === 0) this.unlock('flawless');
+      // A clean room, every time: the ledger counts the ghosts.
+      if (r.damageTaken === 0) this.careerGhost += 1;
       if (this.diffIndex === 0) this.unlock('professional');
       // Top up mags between rooms.
       for (const ws of this.player.weapons) {
@@ -4357,12 +4363,12 @@ export class Game {
         this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS`, cx, this.vh / 2 + 172, {
           size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
         });
-        this.text(ctx, `DEEPEST FLOOR ${this.careerDeepest}${kata}`, cx, this.vh / 2 + 190, {
+        this.text(ctx, `DEEPEST FLOOR ${this.careerDeepest}  ·  GHOST ROOMS ${this.careerGhost}${kata}`, cx, this.vh / 2 + 190, {
           size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
         });
         promptY = this.vh / 2 + 212;
       } else {
-        this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS  ·  DEEPEST FLOOR ${this.careerDeepest}${kata}`, cx, this.vh / 2 + 178, {
+        this.text(ctx, `CAREER  ·  ${this.careerRuns} RUNS  ·  ${this.careerKills} KILLS  ·  DEEPEST FLOOR ${this.careerDeepest}  ·  GHOST ROOMS ${this.careerGhost}${kata}`, cx, this.vh / 2 + 178, {
           size: 11, color: '#6b6f7d', align: 'center', spacing: '2px',
         });
       }
