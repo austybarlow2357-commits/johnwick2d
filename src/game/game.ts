@@ -62,6 +62,7 @@ const ACHIEVEMENTS = [
   { id: 'winston', name: 'THE MANAGER SIGNS', sub: 'winston, down' },
   { id: 'ronin', name: 'BLADE QUIETED', sub: "the ronin's last duel" },
   { id: 'tonic', name: 'THE TONIC', sub: 'eight seconds of heavy hands' },
+  { id: 'espresso', name: 'THE ESPRESSO', sub: 'fast hands, twelve seconds' },
   { id: 'katana', name: 'THE BLADE', sub: 'the whip is retired' },
   { id: 'arsenal', name: 'THE ARMOURER', sub: 'five guns in the kit, ever' },
   { id: 'flawless', name: 'NOT A HAIR OUT OF PLACE', sub: 'a room cleared untouched' },
@@ -211,6 +212,8 @@ export class Game {
   private streakT = 0;
   /** THE TONIC: seconds of ×1.5 damage left on the clock. */
   tonicT = 0;
+  /** The espresso: fast hands. Stacks to 24, never past. */
+  espressoT = 0;
   /** Trophies won, across every run. */
   ach = new Set<string>();
   private achToasts: { name: string; sub: string; t: number; max: number }[] = [];
@@ -379,6 +382,7 @@ export class Game {
     this.streakN = 0;
     this.streakT = 0;
     this.tonicT = 0;
+    this.espressoT = 0;
     this.gameOverT = 0;
     this.goDriftT = 0;
     this.newRoom(quiet);
@@ -929,6 +933,7 @@ export class Game {
       this.newRoom();
     }
     if (this.tonicT > 0) this.tonicT = Math.max(0, this.tonicT - dt);
+    if (this.espressoT > 0) this.espressoT = Math.max(0, this.espressoT - dt);
 
     // Hit stop: everything freezes for a few frames. This is most of the juice.
     if (this.hitStop > 0) {
@@ -1112,7 +1117,7 @@ export class Game {
     }
 
     // Movement. Crouching is half speed and half a footprint.
-    const speed = p.speed * this.mods.speed * (p.reloadT > 0 ? 0.94 : 1) * (crouching ? 0.52 : 1);
+    const speed = p.speed * this.mods.speed * (p.reloadT > 0 ? 0.94 : 1) * (crouching ? 0.52 : 1) * (this.espressoT > 0 ? 1.18 : 1);
     if (p.dashT <= 0) {
       const tx = move.x * speed;
       const ty = move.y * speed;
@@ -1311,7 +1316,7 @@ export class Game {
     const p = this.player;
     const ws = p.weapons[p.slot];
     ws.mag--;
-    p.fireCd = 60 / st.rpm;
+    p.fireCd = (60 / st.rpm) * (this.espressoT > 0 ? 0.85 : 1);
     p.firing = 1;
     p.recoil = st.recoil;
     p.muzzle = 0.08;
@@ -2454,6 +2459,7 @@ export class Game {
     if (Math.random() < (e.isBoss ? 1 : 0.09 * dm)) this.dropPickup(e.x, e.y, 'health');
     // The Continental's little bottle: rare on the floor, guaranteed on a boss.
     if (Math.random() < (e.isBoss ? 1 : 0.05 * dm)) this.dropPickup(e.x, e.y, 'tonic');
+    if (Math.random() < (e.isBoss ? 1 : 0.04 * dm)) this.dropPickup(e.x + 14, e.y - 12, 'espresso');
     // The Cleaner always leaves a way back from the dead on the floor.
     if (e.kind === 'boss') this.dropPickup(e.x - 26, e.y + 12, 'marker');
     if (e.kind === 'ronin') {
@@ -2574,6 +2580,14 @@ export class Game {
         p.hp = Math.min(p.maxHp, p.hp + k.value);
         this.fx.text(p.x, p.y - 34, '+SUIT', '#ff8f8f', 15);
         this.audio.coin();
+        break;
+      case 'espresso':
+        // Twelve seconds of fast hands. Stacking tops it up, never past 24.
+        this.espressoT = Math.min(this.espressoT + 12, 24);
+        this.fx.text(p.x, p.y - 40, 'THE ESPRESSO', '#8fd6e6', 17);
+        this.fx.text(p.x, p.y - 62, 'fast hands', '#c9c6bd', 12);
+        this.audio.coin();
+        this.unlock('espresso');
         break;
       case 'tonic':
         // Eight seconds of heavy hands. Stacking tops it up, never past 16.
@@ -3467,7 +3481,7 @@ export class Game {
 
   private drawPickup(ctx: CanvasRenderingContext2D, k: Pickup, time: number) {
     const bob = Math.sin(time * 4 + k.x) * 2;
-    const find = k.kind === 'weapon' || k.kind === 'mod' || k.kind === 'gear' || k.kind === 'katana' || k.kind === 'tonic' || k.kind === 'marker';
+    const find = k.kind === 'weapon' || k.kind === 'mod' || k.kind === 'gear' || k.kind === 'katana' || k.kind === 'tonic' || k.kind === 'marker' || k.kind === 'espresso';
     ctx.save();
     ctx.translate(k.x, k.y + bob);
     drawShadow(ctx, 0, 4, find ? 11 : 7, 0.25);
@@ -3512,6 +3526,19 @@ export class Game {
       ctx.fillRect(-2, -6, 4, 4.5);
       ctx.fillStyle = '#f2d98a';
       ctx.fillRect(-2.8, -8, 5.6, 2.4);
+    } else if (k.kind === 'espresso') {
+      // A little cup: dark roast, one crema, no sugar.
+      ctx.fillStyle = '#f2f3f7';
+      roundRect(ctx, -6, -3, 12, 9, 3);
+      ctx.fill();
+      ctx.fillStyle = '#3a2a1e';
+      roundRect(ctx, -4.6, -1.8, 9.2, 4, 1.6);
+      ctx.fill();
+      ctx.strokeStyle = '#f2f3f7';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(7.4, 1.5, 3, -1.2, 1.2);
+      ctx.stroke();
     } else if (k.kind === 'weapon') {
       // A gun on the floor: slide, grip, and a magazine if it has one fitted.
       const def = WEAPONS[k.weaponId ?? ''];
@@ -4346,6 +4373,11 @@ export class Game {
     if (this.tonicT > 0) {
       this.text(ctx, `THE TONIC  ×1.5  ${Math.ceil(this.tonicT)}s`, wx, wy - 46, {
         size: 11, color: '#f2d98a', align: 'center', spacing: '2px',
+      });
+    }
+    if (this.espressoT > 0) {
+      this.text(ctx, `THE ESPRESSO  fast  ${Math.ceil(this.espressoT)}s`, wx, wy - (this.tonicT > 0 ? 60 : 46), {
+        size: 11, color: '#8fd6e6', align: 'center', spacing: '2px',
       });
     }
     this.text(ctx, ws.def.name, wx, wy - 30, { size: 14, color: '#e8e6df', align: 'center', spacing: '3px' });

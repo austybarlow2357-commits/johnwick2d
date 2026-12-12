@@ -1668,6 +1668,24 @@ test('the belt takes a sidearm after the blade', async ({ page }) => {
   expect(res.slots, 'the blade rides beside two guns').toBe(3);
 });
 
+test('the espresso buys fast hands', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    g.collect({ kind: 'espresso', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150 });
+    const fast = g.espressoT;
+    g.collect({ kind: 'espresso', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150 });
+    return { fast, stacked: g.espressoT, cup: g.pickups.filter((k: any) => k.kind === 'espresso').length };
+  });
+  expect(res.fast, 'the cup fills twelve seconds').toBeGreaterThanOrEqual(11);
+  expect(res.stacked, 'stacking tops up and never past twenty-four').toBeLessThanOrEqual(24);
+});
+
 test('the suit holds one half-breath when the hit would kill', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
