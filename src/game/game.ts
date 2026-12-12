@@ -3708,6 +3708,11 @@ export class Game {
     } else if (this.room.cleared) {
       this.text(ctx, 'CLEARED', 26, 86, { size: 13, color: '#8fd694', spacing: '2px' });
     }
+    // The gold rooms dress their banner in gold; the room line tells the same
+    // story in the corner, in the same gold, for as long as it lasts.
+    if (this.room.gilded) {
+      this.text(ctx, 'GILDED  ·  EVERYTHING HERE IS WORTH MORE', 26, 108, { size: 11, color: '#e8b54a', spacing: '2px' });
+    }
 
     // --- top right: score / combo ---
     this.text(ctx, String(this.score).padStart(6, '0'), this.vw - 26, 46, { size: 26, color: '#f2d98a', align: 'right', spacing: '2px' });
@@ -4243,6 +4248,7 @@ export class Game {
       ['PICK UP GUN', 'G'],
       ['FOCUS (BULLET TIME)', 'HOLD E'],
       ['THE JOB (3D)', 'J'],
+      ['TROPHY SHELF', 'T'],
       ['PAUSE', 'ESC'],
       ['VOLUME', ',  .'],
       ['SEED LINK', 'S'],
@@ -4251,7 +4257,7 @@ export class Game {
       const cols = this.vw >= 860 ? 3 : 2;
       const short = cols === 2;
       // Compact labels so a narrow window never collides columns.
-      const shortLabels = ['MOVE', 'AIM', 'FIRE', 'WHIP', 'KNEE', 'CROUCH', 'RELOAD', 'SWAP', 'PICK', 'FOCUS', 'JOB 3D', 'PAUSE', 'VOL', 'SEED'];
+      const shortLabels = ['MOVE', 'AIM', 'FIRE', 'WHIP', 'KNEE', 'CROUCH', 'RELOAD', 'SWAP', 'PICK', 'FOCUS', 'JOB 3D', 'SHELF', 'PAUSE', 'VOL', 'SEED'];
       const gridW = Math.min(this.vw - 24, cols * 330);
       const gx = cx - gridW / 2;
       const colW = gridW / cols;

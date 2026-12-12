@@ -1134,6 +1134,34 @@ test('the gold room is rare, gilded, and pays a trophy', async ({ page }) => {
   expect(res.ach, 'and the arena remembers it').toContain('gilded');
 });
 
+test('the ghost ledger counts rooms cleared without a scratch', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const before = g.careerGhost;
+    g.newRoom(true);
+    g.room.damageTaken = 0;
+    // The room is cleared when every wave has been released and nobody is
+    // left standing: release them all, then wipe the floor.
+    g.room.pendingSpawns.length = 0;
+    g.room.waveTimer = -1;
+    g.room.waveIndex = g.room.waves.length - 1;
+    g.room.wavesSpawned = g.room.waves.length;
+    for (const e of g.enemies) e.alive = false;
+    return { before, ghost: g.careerGhost };
+  });
+  await page.waitForTimeout(400);
+  const after = await page.evaluate(() => (window as any).__game.careerGhost);
+  expect(after, 'the clean room is counted as a ghost').toBe(res.before + 1);
+  // And it survives the page.
+  const saved = await page.evaluate(() => localStorage.getItem('baba-yaga-ghost'));
+  expect(saved, 'and the ledger writes itself').toBe(String(after));
+});
+
 test('the game-over screen leads home, by key and by tap', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 900, height: 700 }, hasTouch: true });
   const page = await ctx.newPage();
