@@ -2857,6 +2857,12 @@ export class Game {
       this.roomsCleared++;
       this.audio.clear();
       this.grade = { letter: this.gradeForRoom(), t: 3 };
+      // A clean room, every time: the ledger counts the ghosts, and the
+      // ledger writes itself while you are still standing.
+      if (r.damageTaken === 0) {
+        this.careerGhost += 1;
+        localStorage.setItem('baba-yaga-ghost', String(this.careerGhost));
+      }
       // The clear line names the room AND the time: the clock you just
       // watched becomes the trophy you read.
       const ct = Math.floor(r.time);
@@ -2871,12 +2877,6 @@ export class Game {
         this.fx.text(this.player.x, this.player.y - 50, 'GILDED  +150', '#f2d98a', 18);
       }
       if (r.damageTaken === 0) this.unlock('flawless');
-      // A clean room, every time: the ledger counts the ghosts, and the
-      // ledger writes itself while you are still standing.
-      if (r.damageTaken === 0) {
-        this.careerGhost += 1;
-        localStorage.setItem('baba-yaga-ghost', String(this.careerGhost));
-      }
       if (this.diffIndex === 0) this.unlock('professional');
       // Top up mags between rooms.
       for (const ws of this.player.weapons) {
