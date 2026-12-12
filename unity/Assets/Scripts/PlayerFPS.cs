@@ -19,6 +19,8 @@ public class PlayerFPS : MonoBehaviour
   public float hurtT, invulnT, dashT, dashCd, bobT;
   /** THE TONIC: seconds of ×2 damage left on the clock. */
   public float tonicT;
+  /** THE ESPRESSO: seconds of fast hands left on the clock. */
+  public float espressoT;
   /** The sidearm's magazine: the gunner's gun, carried like the blade. */
   public bool hasSidearm;
   public int sideAmmo = 2;
@@ -33,6 +35,7 @@ public class PlayerFPS : MonoBehaviour
   public void Update0(float dt, bool active)
   {
     if (active && tonicT > 0) tonicT = Mathf.Max(0, tonicT - dt);
+    if (active && espressoT > 0) espressoT = Mathf.Max(0, espressoT - dt);
     // On a touch device the stick's horizontal axis turns the head: there
     // is no mouse to look with, and pointer lock eats the touch stream.
     if (active && TouchInput.IsTouch && Mathf.Abs(TouchInput.MoveX) > 0.2f)

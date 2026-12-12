@@ -247,6 +247,8 @@ public class JobGame : MonoBehaviour
       }
       // Test hook: the gunner's gun — a sidearm lands at his feet.
       if (TouchInput.Flag("~sidearm")) DropPickup(player.pos, "sidearm");
+      // Test hook: the espresso cup lands at his feet.
+      if (TouchInput.Flag("~espresso")) DropPickup(player.pos, "espresso");
 
       if (spawnQueue.Count > 0)
       {
@@ -315,6 +317,7 @@ public class JobGame : MonoBehaviour
       }
       UpdatePickups(dt);
       hud.Tonic(player.tonicT);
+      hud.Espresso(player.espressoT);
       if (player.hp <= 0) End("YOU WENT DOWN");
     }
     else if (phase == "over")
@@ -441,6 +444,8 @@ public class JobGame : MonoBehaviour
     if (h.kind == Host.Kind.Wraith && !hasBlade) DropPickup(h.pos, "blade");
     // The gunner's gun: a sidearm drops for the belt, the same as the 2D run.
     else if (h.kind == Host.Kind.Gunner && !player.hasSidearm) DropPickup(h.pos, "sidearm");
+    // The espresso cup drops for the quick, the same as the 2D run.
+    else if (roll < 0.25f && roll >= 0.15f) DropPickup(h.pos, "espresso");
     else if (roll < 0.3f) DropPickup(h.pos, "health");
     else if (roll < 0.4f) DropPickup(h.pos, "tonic");
   }
@@ -513,6 +518,12 @@ public class JobGame : MonoBehaviour
             score += 250;
             hud.Callout("ANOTHER GUN");
           }
+        }
+        else if (pk.kind == "espresso")
+        {
+          // The espresso: fast hands on a clock, stacking to twice as long.
+          player.espressoT = Mathf.Min(24f, player.espressoT + 12f);
+          hud.Callout("THE ESPRESSO");
         }
         else
         {
@@ -643,6 +654,7 @@ public class JobGame : MonoBehaviour
     sb.Append(",\"hasBlade\":").Append(hasBlade ? "true" : "false");
     sb.Append(",\"sidearm\":").Append(player.hasSidearm ? "true" : "false");
     sb.Append(",\"sideAmmo\":").Append(player.sideAmmo);
+    sb.Append(",\"espressoT\":").Append(player.espressoT.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
     sb.Append(",\"bladed\":").Append(blade.equipped ? "true" : "false");
     sb.Append(",\"combo\":").Append(combo).Append(",\"streakN\":").Append(streakN)
       .Append(",\"tonicT\":").Append(player.tonicT.ToString("F1", System.Globalization.CultureInfo.InvariantCulture))

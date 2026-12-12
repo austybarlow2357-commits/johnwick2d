@@ -31,7 +31,7 @@ public class Rifle : MonoBehaviour
   {
     if (sideCd > 0 || player.sideAmmo <= 0) return false;
     player.sideAmmo--;
-    sideCd = 0.22f;
+    sideCd = player.espressoT > 0 ? 0.187f : 0.22f;
 
     Transform c = player.cam.transform;
     Vector3 o = c.position;
@@ -124,7 +124,8 @@ public class Rifle : MonoBehaviour
     if (reloadT > 0 || fireCd > 0) return false;
     if (mag <= 0) { Reload(); return false; }
     mag--;
-    fireCd = 0.3f;
+    // The espresso buys fast hands: the trigger resets quicker.
+    fireCd = player.espressoT > 0 ? 0.255f : 0.3f;
 
     Transform c = player.cam.transform;
     Vector3 o = c.position;

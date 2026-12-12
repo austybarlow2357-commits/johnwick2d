@@ -22,7 +22,7 @@ public class Hud : MonoBehaviour
     return font;
   }
 
-  Text score, banner, sub, hintL, hintR, magText, resume, endTitle, endRows, endPrompt, tracker, callout, tonic;
+  Text score, banner, sub, hintL, hintR, magText, resume, endTitle, endRows, endPrompt, tracker, callout, tonic, espresso;
   readonly Text[] feed = new Text[3];
   readonly float[] feedT = new float[3];
   Image flash, endPanel;
@@ -83,6 +83,8 @@ public class Hud : MonoBehaviour
     callout = Txt(rootT, new Vector2(0.5f, 0.74f), new Vector2(0, 0), 34, Rooms.Hex("#ff9a5a"), TextAnchor.MiddleCenter);
     // The tonic countdown rides under the callout: heavy hands, timed.
     tonic = Txt(rootT, new Vector2(0.5f, 0.665f), new Vector2(0, 0), 15, Rooms.Hex("#f2d98a"), TextAnchor.MiddleCenter);
+    // The espresso countdown rides under the tonic: fast hands, timed.
+    espresso = Txt(rootT, new Vector2(0.5f, 0.62f), new Vector2(0, 0), 15, Rooms.Hex("#8fd6e6"), TextAnchor.MiddleCenter);
     callout.color = new Color(1f, 0.6f, 0.35f, 0);
     resume = Txt(rootT, new Vector2(0.5f, 0.5f), new Vector2(0, -46), 16, Rooms.Hex("#f4f2ea"), TextAnchor.MiddleCenter);
     resume.text = "CLICK TO RESUME";
@@ -198,6 +200,19 @@ public class Hud : MonoBehaviour
     }
     tonic.text = "THE TONIC  ·  ×2 DAMAGE  ·  " + Mathf.Ceil(s) + "s";
     tonic.color = new Color(0.949f, 0.851f, 0.541f, 0.92f);
+  }
+
+  /// <summary>The espresso countdown: seconds of fast hands left, or silence.</summary>
+  public void Espresso(float s)
+  {
+    if (!espresso) return;
+    if (s <= 0.05f)
+    {
+      espresso.color = new Color(0.561f, 0.839f, 0.902f, 0);
+      return;
+    }
+    espresso.text = "THE ESPRESSO  ·  FAST HANDS  ·  " + Mathf.Ceil(s) + "s";
+    espresso.color = new Color(0.561f, 0.839f, 0.902f, 0.92f);
   }
 
   public void Tick(float dt)

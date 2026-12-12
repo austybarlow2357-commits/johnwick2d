@@ -35,6 +35,7 @@ type Job = {
   hasBlade: boolean;
   sidearm: boolean;
   sideAmmo: number;
+  espressoT: number;
   bladed: boolean;
   hostX: number;
   hostZ: number;
@@ -339,6 +340,19 @@ test('THE JOB 3D takes THE TICA off the floor: the gunner\u2019s sidearm', async
   await expect
     .poll(async () => (await job(page))?.sideAmmo ?? 2, { timeout: 3000, message: 'the sidearm spends a shot' })
     .toBeLessThan(2);
+});
+
+test('THE JOB 3D drinks THE ESPRESSO: fast hands on a clock', async ({ page }) => {
+  await page.goto('/unity/', { waitUntil: 'commit' });
+  await waitPhase(page, 'play');
+
+  // The hook puts the cup at his feet and he drinks it.
+  await page.evaluate(() => { (window as any)['__tf_~espresso'] = true; });
+  await expect
+    .poll(async () => (await job(page))?.espressoT ?? 0, { timeout: 8000, message: 'the espresso is on the clock' })
+    .toBeGreaterThan(0);
+  const j = await job(page);
+  expect(j.espressoT, 'twelve seconds of fast hands').toBeGreaterThan(8);
 });
 
 test('THE JOB 3D takes THE BLADE off the floor: a sweep for the crowd', async ({ page }) => {
