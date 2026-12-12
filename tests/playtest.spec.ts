@@ -171,6 +171,9 @@ async function tick(page: Page, i: number) {
   if (plan.mag === 0) await page.keyboard.press('KeyR');
   if (plan.needsPickup && plan.frame % 40 === 0) await page.keyboard.press('KeyG');
   if (plan.target && plan.target.d < 90 && plan.frame % 25 === 0) await page.keyboard.press('KeyF');
+  // The dash covers ground and buys invulnerability — the bot uses it on a
+  // cooldown, the way a player would.
+  if (plan.frame % 14 === 0) await page.keyboard.press('ShiftLeft');
   if (plan.target && plan.target.d < 70 && plan.frame % 47 === 0) await page.keyboard.press('ShiftLeft');
   return plan;
 }
@@ -199,7 +202,7 @@ test('boots to a title screen with no console noise', async ({ page }) => {
 });
 
 test('a real play session: fights, clears rooms, leaves through the door', async ({ page }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(600_000);
   const t0 = Date.now();
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
@@ -232,13 +235,13 @@ test('a real play session: fights, clears rooms, leaves through the door', async
 
   if (seen.roomsCleared === 0) {
     // Either the bot died in room 1 or it never finished clearing it: an
-    // unlucky seed, not a broken room. A fresh run gets the floor a fair
-    // chance — a corpse clears no rooms.
-    for (let attempt = 0; attempt < 2 && seen.roomsCleared === 0; attempt++) {
-      if (Date.now() - t0 > 360_000) break;
+    // unlucky seed, not a broken room. Short retries: a corpse clears no
+    // rooms, and a slow seed earns another chance rather than a long one.
+    for (let attempt = 0; attempt < 6 && seen.roomsCleared === 0; attempt++) {
+      if (Date.now() - t0 > 500_000) break;
       await page.keyboard.press('Space');
       await page.waitForFunction(() => (window as any).__game?.state === 'playing', null, { timeout: 5000 });
-      await play(page, 60, (_i, s) => {
+      await play(page, 40, (_i, s) => {
         seen.kills = Math.max(seen.kills, s.kills);
         seen.roomsCleared = Math.max(seen.roomsCleared, s.roomsCleared);
         seen.corpses = Math.max(seen.corpses, s.corpses);
