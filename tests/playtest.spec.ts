@@ -1214,6 +1214,29 @@ test('the job snows when the run snows', async ({ page }) => {
   expect(snow.city, 'a Venetian floor snows over the whole city').toBe(true);
 });
 
+test('the job blows sand when the run blows sand', async ({ page }) => {
+  await page.goto('/?mode=snipe');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'snipe');
+
+  const sand = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    // A caravanserai floor: the diorama's rooms blow sand indoors.
+    g.roomIndex = 15;
+    g.startSnipe();
+    const views = g.snipe.roomViews;
+    return {
+      biomes: views.map((v: { group: any }, i: number) => g.snipe.rooms[i]?.biome?.id ?? null),
+      sanded: views.filter((v: any) => v.sand).length,
+      city: !!g.snipe.citySand,
+    };
+  });
+  expect(sand.biomes[0]).toBe('sands');
+  expect(sand.sanded, 'every sand room blows sand indoors').toBe(3);
+  expect(sand.city, 'a caravanserai floor blows sand over the whole city').toBe(true);
+});
+
 test('death is a beat of slow motion, not a cut', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);

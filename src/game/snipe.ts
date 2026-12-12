@@ -67,6 +67,8 @@ interface RoomView {
   lightPhases: number[];
   /** The weather inside: only snow rooms carry one. */
   snow?: { pts: THREE.Points; vel: Float32Array; phase: Float32Array };
+  /** The weather inside: only sand rooms carry one. */
+  sand?: { pts: THREE.Points; vel: Float32Array; phase: Float32Array };
 }
 
 interface Tracer {
@@ -127,6 +129,8 @@ export class SnipeJob {
   private roomViews: RoomView[] = [];
   /** The same weather, but over the whole city. */
   private citySnow: { pts: THREE.Points; vel: Float32Array; phase: Float32Array } | null = null;
+  /** City-wide blowing sand on a caravanserai floor. */
+  private citySand: { pts: THREE.Points; vel: Float32Array; phase: Float32Array } | null = null;
   private raycaster = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private camBase = new THREE.Vector3();
@@ -315,9 +319,11 @@ export class SnipeJob {
     // The rooms themselves.
     this.rooms.forEach((room, i) => this.buildRoom(room, i, totalW));
 
-    // A Venetian floor snows over the whole city, not just the rooms.
-    if (this.rooms.every((r) => r.biome.weather === 'snow')) {
-      const n = 420;
+    // A Venetian floor snows over the whole city, not just the rooms. So does
+    // a caravanserai floor — the sand blows across the whole skyline.
+    if (this.rooms.every((r) => r.biome.weather === 'snow' || r.biome.weather === 'sand')) {
+      const sand = this.rooms.every((r) => r.biome.weather === 'sand');
+      const n = sand ? 500 : 420;
       const pos = new Float32Array(n * 3);
       const vel = new Float32Array(n);
       const phase = new Float32Array(n);
@@ -325,17 +331,25 @@ export class SnipeJob {
         pos[i * 3] = (Math.random() - 0.5) * (totalW + 700);
         pos[i * 3 + 1] = Math.random() * (RH + 240);
         pos[i * 3 + 2] = -RD + Math.random() * (RD + 420);
-        vel[i] = 34 + Math.random() * 52;
+        vel[i] = sand ? 90 + Math.random() * 130 : 34 + Math.random() * 52;
         phase[i] = Math.random() * TAU;
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       const pts = new THREE.Points(
         geo,
-        new THREE.PointsMaterial({ color: 0xe8eefc, size: 2.6, sizeAttenuation: true, transparent: true, opacity: 0.7, depthWrite: false }),
+        new THREE.PointsMaterial({
+          color: sand ? 0xe6c88a : 0xe8eefc,
+          size: sand ? 2.0 : 2.6,
+          sizeAttenuation: true,
+          transparent: true,
+          opacity: sand ? 0.6 : 0.7,
+          depthWrite: false,
+        }),
       );
       this.scene.add(pts);
-      this.citySnow = { pts, vel, phase };
+      if (sand) this.citySand = { pts, vel, phase };
+      else this.citySnow = { pts, vel, phase };
     }
 
     // Cornice + sign over the middle.
@@ -451,9 +465,11 @@ export class SnipeJob {
     view.lights.push(light);
     view.lightPhases.push(Math.random() * TAU);
 
-    // Snow rooms snow indoors too: the cutaway is open to the sky.
-    if (biome.weather === 'snow') {
-      const n = 140;
+    // Snow rooms snow indoors too: the cutaway is open to the sky. Sand rooms
+    // blow sand indoors instead — fast, horizontal, and it never settles.
+    if (biome.weather === 'snow' || biome.weather === 'sand') {
+      const sand = biome.weather === 'sand';
+      const n = sand ? 160 : 140;
       const pos = new Float32Array(n * 3);
       const vel = new Float32Array(n);
       const phase = new Float32Array(n);
@@ -461,17 +477,25 @@ export class SnipeJob {
         pos[i * 3] = (Math.random() - 0.5) * (RW - 16);
         pos[i * 3 + 1] = Math.random() * RH;
         pos[i * 3 + 2] = (Math.random() - 0.5) * (RD - 16);
-        vel[i] = 26 + Math.random() * 40;
+        vel[i] = sand ? 60 + Math.random() * 90 : 26 + Math.random() * 40;
         phase[i] = Math.random() * TAU;
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       const pts = new THREE.Points(
         geo,
-        new THREE.PointsMaterial({ color: 0xe8eefc, size: 3.4, sizeAttenuation: true, transparent: true, opacity: 0.85, depthWrite: false }),
+        new THREE.PointsMaterial({
+          color: sand ? 0xe6c88a : 0xe8eefc,
+          size: sand ? 2.6 : 3.4,
+          sizeAttenuation: true,
+          transparent: true,
+          opacity: sand ? 0.7 : 0.85,
+          depthWrite: false,
+        }),
       );
       g.add(pts);
-      view.snow = { pts, vel, phase };
+      if (sand) view.sand = { pts, vel, phase };
+      else view.snow = { pts, vel, phase };
     }
 
     this.roomViews.push(view);
@@ -922,7 +946,23 @@ export class SnipeJob {
       }
       attr.needsUpdate = true;
     }
-    // And over the city: the whole night snows when the floor is Venetian.
+    // Sand rooms blow sand indoors instead: fast, horizontal, never settling.
+    for (const v of this.roomViews) {
+      const s = v.sand;
+      if (!s) continue;
+      const attr = s.pts.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < s.vel.length; i++) {
+        arr[i * 3] += s.vel[i] * dt;
+        arr[i * 3 + 1] += Math.sin(t * 2.4 + s.phase[i]) * dt * 30;
+        if (arr[i * 3] > (RW - 16) / 2) arr[i * 3] = -(RW - 16) / 2;
+        if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = RH;
+        if (arr[i * 3 + 1] > RH) arr[i * 3 + 1] = 0;
+      }
+      attr.needsUpdate = true;
+    }
+    // And over the city: the whole night snows when the floor is Venetian —
+    // and the whole skyline blows sand when it is a caravanserai floor.
     const c = this.citySnow;
     if (c) {
       const attr = c.pts.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -930,6 +970,20 @@ export class SnipeJob {
       for (let i = 0; i < c.vel.length; i++) {
         arr[i * 3 + 1] -= c.vel[i] * dt;
         arr[i * 3] += Math.sin(t * 0.7 + c.phase[i]) * dt * 9;
+        if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = RH + 240;
+      }
+      attr.needsUpdate = true;
+    }
+    const cs = this.citySand;
+    if (cs) {
+      const attr = cs.pts.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < cs.vel.length; i++) {
+        // Sand blows: fast, sideways, and it never falls straight.
+        arr[i * 3] += cs.vel[i] * dt;
+        arr[i * 3 + 1] -= cs.vel[i] * 0.16 * dt;
+        arr[i * 3 + 1] += Math.sin(t * 2.2 + cs.phase[i]) * dt * 26;
+        if (arr[i * 3] > (COLS * RW + (COLS - 1) * GAP + 700) / 2) arr[i * 3] = -(COLS * RW + (COLS - 1) * GAP + 700) / 2;
         if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = RH + 240;
       }
       attr.needsUpdate = true;
