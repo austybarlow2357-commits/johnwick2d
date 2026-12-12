@@ -537,12 +537,23 @@ export class Game {
       this.input.wasPressed('Comma') || this.input.wasPressed('Period');
 
     // The buttons: the pointer hovers one, and a click or tap picks it outright.
+    // And when the pointer rests on a button, it owns the keyboard choice too:
+    // the arrows move the highlight there, and ENTER picks what is highlighted.
+    // Nobody has to guess which of two inputs the next keypress belongs to.
     const btns = this.titleButtons();
     this.menuHover = -1;
     for (let i = 0; i < btns.length; i++) {
       const b = btns[i];
       if (this.input.px >= b.x && this.input.px <= b.x + b.w && this.input.py >= b.y && this.input.py <= b.y + b.h) {
         this.menuHover = i;
+      }
+    }
+    if (this.menuHover >= 0) {
+      const nav =
+        this.input.wasPressed('ArrowUp') || this.input.wasPressed('ArrowDown') ||
+        this.input.wasPressed('KeyW') || this.input.wasPressed('KeyS') || this.input.wasPressed('Tab');
+      if (nav || this.input.wasPressed('Enter') || this.input.wasPressed('Space')) {
+        this.menuIndex = this.menuHover;
       }
     }
     let pick = -1;
