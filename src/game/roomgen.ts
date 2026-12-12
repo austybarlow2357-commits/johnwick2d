@@ -9,6 +9,7 @@ const ROOM_NAMES: Record<string, string[]> = {
   osaka: ['THE GARDEN', 'NOODLE BAR', 'THE KARAOKE ROOM'],
   berlin: ['THE SAFEHOUSE', 'THE MOTORPOOL', 'THE VAULT'],
   paris: ['THE SALON', 'THE GLASS HALL', 'THE MIRROR ROOM'],
+  venice: ['THE CANAL HOUSE', 'THE DOGE\'S ANTECHAMBER', 'THE RIALTO BACKROOM'],
 };
 
 export const BOSS_EVERY = 5;
@@ -507,7 +508,7 @@ export function generateRoom(index: number, seed: number, budgetMult = 1): Room 
   // The next room's name and theme — the exit door is dressed for it.
   const nextIndex = index + 1;
   const nextFloor = Math.floor(nextIndex / 3) + 1;
-  const nextBiome = biomeForFloor((nextFloor - 1) % 4 + 1);
+  const nextBiome = biomeForFloor(nextFloor);
   const nextIsBoss = (nextIndex + 1) % BOSS_EVERY === 0;
   const nextNames = ROOM_NAMES[nextBiome.id] ?? ROOM_NAMES.continental;
   const nextOutdoor = nextIndex > 0 && (nextIndex + 1) % 10 === 0;

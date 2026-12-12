@@ -1099,8 +1099,11 @@ export class Game {
       // The suit leaves ghosts behind it: three echoes, fading down the line.
       this.dashGhostT -= dt;
       if (this.dashGhostT <= 0) {
-        this.dashGhostT = 0.05;
-        this.fx.ghost(p.x, p.y, p.r * 1.05, Math.atan2(p.dashDirY, p.dashDirX));
+        this.dashGhostT = this.espressoT > 0 ? 0.03 : 0.05;
+        this.fx.ghost(
+          p.x, p.y, p.r * 1.05, Math.atan2(p.dashDirY, p.dashDirX), 0.24,
+          this.espressoT > 0 ? 'rgba(143,214,230,0.55)' : 'rgba(232,181,74,0.5)',
+        );
       }
     } else if (this.input.btnPressed('dash') && p.dashCd <= 0) {
       const dx = moving ? move.x : Math.cos(p.aim);
@@ -3680,6 +3683,14 @@ export class Game {
     ctx.beginPath();
     ctx.ellipse(0, 0, 30 + pulse * 3, 14 + pulse * 1.5, 0, 0, TAU);
     ctx.stroke();
+    // Venetian floors open onto snow: the light pool wears a frost ring.
+    if (this.room.biome.weather === 'snow') {
+      ctx.strokeStyle = `rgba(210,228,248,${0.35 + pulse * 0.25})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 44 + pulse * 4, 22 + pulse * 2, 0, 0, TAU);
+      ctx.stroke();
+    }
     // dwell ring while you stand in it
     if (this.exitDwell > 0) {
       ctx.strokeStyle = '#f2d98a';
