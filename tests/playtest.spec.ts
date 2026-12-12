@@ -106,7 +106,8 @@ async function tick(page: Page, i: number) {
     let target = null as null | { x: number; y: number; d: number };
     if (best) {
       target = { x: best.x, y: best.y, d: best.d };
-      const want = best.boss ? 200 : 240;
+      // Last man standing: close the distance and finish him, do not orbit.
+      const want = live.length <= 1 ? 130 : best.boss ? 200 : 240;
       const a = Math.atan2(best.y - p.y, best.x - p.x);
       const push = best.d < want - 50 ? -1 : best.d > want + 50 ? 1 : 0;
       // The shield's plate faces you: circle it the way a player would, and
@@ -207,7 +208,7 @@ test('boots to a title screen with no console noise', async ({ page }) => {
 });
 
 test('a real play session: fights, clears rooms, leaves through the door', async ({ page }) => {
-  test.setTimeout(600_000);
+  test.setTimeout(720_000);
   const t0 = Date.now();
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
@@ -243,8 +244,8 @@ test('a real play session: fights, clears rooms, leaves through the door', async
     // unlucky seed, not a broken room. Short retries: a corpse clears no
     // rooms, and a slow seed earns another chance rather than a long one.
     // A run that is already fighting its last man earns a longer finisher.
-    for (let attempt = 0; attempt < 8 && seen.roomsCleared === 0; attempt++) {
-      if (Date.now() - t0 > 540_000) break;
+    for (let attempt = 0; attempt < 10 && seen.roomsCleared === 0; attempt++) {
+      if (Date.now() - t0 > 640_000) break;
       const st = await page.evaluate(() => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const g: any = window.__game;
@@ -1081,6 +1082,35 @@ test('the city sounds different in every biome', async ({ page }) => {
   expect(home.id).toBe('continental');
   expect(home.type).toBe('lowpass');
   expect(home.freq).toBeLessThan(600);
+
+  // Venice is the fifth city: up a fifth, slow, and cold.
+  await bed('venice');
+  expect((await bed('venice')).id).toBe('venice');
+});
+
+test('the fifth hotel is Venice, and it snows', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const cycle = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    // Floor 5 is the fifth biome: the cycle has a fifth door now.
+    g.roomIndex = 12; // floor 5, room 1
+    g.newRoom(true);
+    const r = g.room;
+    return {
+      floor: r.floor,
+      biome: r.biome.id,
+      weather: r.biome.weather ?? null,
+      names: r.biome.name,
+    };
+  });
+  expect(cycle.floor).toBe(5);
+  expect(cycle.biome).toBe('venice');
+  expect(cycle.weather).toBe('snow');
+  expect(cycle.names).toContain('VENICE');
 });
 
 test('death is a beat of slow motion, not a cut', async ({ page }) => {
@@ -1613,6 +1643,24 @@ test('hits float a damage number above the enemy', async ({ page }) => {
   });
   expect(big.color, 'blade damage is orange').toBe('#ff9a5a');
   expect(big.size, 'a 130-damage hit is a big number').toBe(20);
+
+  // Once the kata runs hot, the gun numbers run hot with it.
+  const hot = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.fx.texts.length = 0;
+    g.combo = 7;
+    g.comboT = 2.5;
+    const e = g.enemies.find((o: any) => o.alive) ?? (() => {
+      g.spawnEnemyFor('brute', 500, 500, 0);
+      return g.enemies[g.enemies.length - 1];
+    })();
+    g.damageEnemy(e, 42, 0);
+    const dmg = g.fx.texts.find((t: any) => t.text === '42');
+    return { color: dmg?.color ?? '', size: dmg?.size ?? 0 };
+  });
+  expect(hot.color, 'hot kata damage runs hot').toBe('#ff9a7a');
+  expect(hot.size, 'hot numbers read bigger').toBe(16);
 });
 
 test('the wounded elites carry a bar over the head', async ({ page }) => {

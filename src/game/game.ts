@@ -2269,13 +2269,15 @@ export class Game {
     e.hp -= d;
     e.hitFlash = 1;
     // Floating damage number: how much HP this hit took off, in gold for guns
-    // and orange for the blade. Bigger numbers for bigger hits.
+    // and orange for the blade. Bigger numbers for bigger hits. And once the
+    // kata is running hot (×1.5 and up), the numbers run hot with it.
+    const hot = this.combo >= 6;
     this.fx.text(
       e.x + (Math.random() - 0.5) * 16,
       e.y - e.r * 2.2,
       String(Math.round(d)),
-      melee ? '#ff9a5a' : '#ffd36a',
-      d >= 60 ? 20 : 14,
+      melee ? '#ff9a5a' : hot ? '#ff9a7a' : '#ffd36a',
+      (d >= 60 ? 20 : 14) + (hot ? 2 : 0),
     );
     // Somebody is shooting: even the ones who never saw you turn around.
     e.spotT = 2.2;
@@ -3922,19 +3924,32 @@ export class Game {
       ctx.fillRect(0, 0, this.vw, this.vh);
       ctx.restore();
     }
-    if (r.biome.rain) {
+    const w = r.biome.weather;
+    if (w) {
+      const snow = w === 'snow';
       ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.strokeStyle = '#9fd8ff';
-      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = snow ? 0.3 : 0.22;
+      ctx.strokeStyle = snow ? '#e8eefc' : '#9fd8ff';
+      ctx.fillStyle = snow ? '#e8eefc' : '#9fd8ff';
+      ctx.lineWidth = snow ? 1.6 : 1.2;
       const t = performance.now() / 1000;
       for (let i = 0; i < 90; i++) {
-        const x = ((i * 137.5 + t * 260) % (this.vw + 200)) - 100;
-        const y = ((i * 91.3 + t * 900) % (this.vh + 120)) - 60;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x - 6, y + 22);
-        ctx.stroke();
+        if (snow) {
+          // Slow drift: each flake falls, and sways on its own sine.
+          const x = ((i * 137.5 + Math.sin(t * 0.8 + i) * 26) % (this.vw + 60)) - 30;
+          const y = ((i * 91.3 + t * (52 + (i % 7) * 9)) % (this.vh + 40)) - 20;
+          const s = 1.2 + (i % 5) * 0.45;
+          ctx.beginPath();
+          ctx.arc(x, y, s, 0, TAU);
+          ctx.fill();
+        } else {
+          const x = ((i * 137.5 + t * 260) % (this.vw + 200)) - 100;
+          const y = ((i * 91.3 + t * 900) % (this.vh + 120)) - 60;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x - 6, y + 22);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     }

@@ -265,6 +265,8 @@ export interface Biome {
   neon: boolean;
   propKinds: PropKind[];
   suits: Suit[];
+  /** The weather: what falls across the screen while the room plays. */
+  weather?: 'rain' | 'snow';
 }
 
 export interface Room {

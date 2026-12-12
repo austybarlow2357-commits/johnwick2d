@@ -368,6 +368,7 @@ export class Audio {
       osaka: [3, 84],       // neon night: up a minor third, faster
       berlin: [-2, 70],     // concrete: down a tone, slower, heavier
       paris: [5, 78],       // left bank: up a fourth, romantic
+      venice: [7, 72],      // the canals: up a fifth, slow, and cold
     };
     const v = table[id] ?? table.continental;
     this.biomeTranspose = v[0];

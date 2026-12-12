@@ -413,7 +413,7 @@ function buildWaves(
 
 export function generateRoom(index: number, seed: number, budgetMult = 1): Room {
   const floor = Math.floor(index / 3) + 1;
-  const biome = biomeForFloor((floor - 1) % 4 + 1);
+  const biome = biomeForFloor(floor);
   const isBoss = (index + 1) % BOSS_EVERY === 0;
   const rng = new RNG((seed + index * 7919) >>> 0);
 
