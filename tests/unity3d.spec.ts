@@ -25,6 +25,7 @@ type Job = {
   yaw: number;
   pitch: number;
   enemies: number;
+  ghosts: number;
   daisyX: number;
   daisyZ: number;
   hasBlade: boolean;
@@ -327,4 +328,22 @@ test('THE JOB 3D takes THE BLADE off the floor: a sweep for the crowd', async ({
   // eslint-disable-next-line no-console
   console.log('BLADE DIAG\n' + diag.join('\n'));
   expect(hit, 'the sweep lands where the hand points').toBe(true);
+});
+
+test('THE JOB 3D dash leaves ghosts behind it', async ({ page }) => {
+  await page.goto('/unity/');
+  await waitPhase(page, 'play');
+  await page.mouse.click(640, 360);
+  await expect.poll(async () => (await job(page))?.locked ?? false, { timeout: 8000 }).toBe(true);
+
+  await page.keyboard.down('KeyW');
+  await page.keyboard.press('ShiftLeft');
+  // The dash is 0.16 seconds: poll while it runs, the way the 2D test does.
+  await expect
+    .poll(async () => (await job(page))?.ghosts ?? 0, { timeout: 2000, message: 'the echo spawns while the dash runs' })
+    .toBeGreaterThan(0);
+  await page.keyboard.up('KeyW');
+  await page.waitForTimeout(500);
+  const after = await job(page);
+  expect(after.ghosts, 'the echoes fade with the dash').toBe(0);
 });

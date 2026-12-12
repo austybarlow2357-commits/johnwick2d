@@ -22,6 +22,10 @@ public class PlayerFPS : MonoBehaviour
   Vector2 dashDir;
   /** The last wish vector this frame — for the bridge's own eyes. */
   public Vector2 lastMove;
+  /** The dash-echo clock: the suit leaves ghosts behind it. */
+  public float ghostT;
+  /** The job, so the dash can leave its echoes through him. */
+  public JobGame game;
 
   public void Update0(float dt, bool active)
   {
@@ -73,6 +77,13 @@ public class PlayerFPS : MonoBehaviour
       move = dashDir;
       speed = 62f;
       dashT -= dt;
+      // The suit leaves ghosts behind it: an echo every 50ms of the dash.
+      ghostT -= dt;
+      if (ghostT <= 0)
+      {
+        ghostT = 0.05f;
+        game.SpawnGhost(pos, yaw);
+      }
     }
     bool walking = move.sqrMagnitude > 0.0001f;
     if (walking)

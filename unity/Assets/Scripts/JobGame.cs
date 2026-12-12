@@ -41,6 +41,8 @@ public class JobGame : MonoBehaviour
   bool lobbyFirst;
   class Dec { public GameObject go; public float t; }
   readonly List<Dec> decals = new List<Dec>();
+  readonly List<Ghost> ghosts = new List<Ghost>();
+  class Ghost { public GameObject go; public float t; }
   readonly StringBuilder sb = new StringBuilder(256);
 
   public int playerRoom { get { return Rooms.RoomOf(player.pos.x); } }
@@ -61,6 +63,7 @@ public class JobGame : MonoBehaviour
     player = camGo.AddComponent<PlayerFPS>();
     player.cam = cam;
     player.rooms = rooms;
+    player.game = this;
     player.pos = new Vector3(Rooms.RoomCenterX(0), PlayerFPS.Eye, Rooms.D * 0.5f);
     player.yaw = 90;
     player.pitch = 0;
@@ -157,6 +160,14 @@ public class JobGame : MonoBehaviour
       d.t += dt;
       if (d.t > 6) { Destroy(d.go); decals.RemoveAt(i); }
       else if (d.t > 5) d.go.transform.localScale = new Vector3(4 * (6 - d.t), 0.12f, 4 * (6 - d.t));
+    }
+
+    // The dash echoes fade out behind him.
+    for (int i = ghosts.Count - 1; i >= 0; i--)
+    {
+      var gh = ghosts[i];
+      gh.t += dt;
+      if (gh.t > 0.24f) { Destroy(gh.go); ghosts.RemoveAt(i); }
     }
 
     if (phase == "intro")
@@ -463,6 +474,20 @@ public class JobGame : MonoBehaviour
     decals.Add(new Dec { go = go, t = 0 });
   }
 
+  /// <summary>The dash echo: a stretched oval along the dash line, fading
+  /// out behind him. The 3D twin of the 2D suit's ghosts.</summary>
+  public void SpawnGhost(Vector3 at, float yawDeg)
+  {
+    var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+    go.transform.position = new Vector3(at.x, 1.2f, at.z);
+    go.transform.localScale = new Vector3(2.2f, 1.4f, 1.1f);
+    go.transform.rotation = Quaternion.Euler(0, yawDeg, 0);
+    var mat = Rooms.Mat(Rooms.Hex("#e8b54a"), true, 0.6f);
+    go.GetComponent<MeshRenderer>().sharedMaterial = mat;
+    Destroy(go.GetComponent<Collider>());
+    ghosts.Add(new Ghost { go = go, t = 0 });
+  }
+
   void End(string title)
   {
     phase = "over";
@@ -500,6 +525,7 @@ public class JobGame : MonoBehaviour
     int alive = 0;
     foreach (var h in hosts) if (h.alive) alive++;
     sb.Append(",\"enemies\":").Append(alive);
+    sb.Append(",\"ghosts\":").Append(ghosts.Count);
     // A compact census of every living host, for the specs' eyes.
     sb.Append(",\"hosts\":[");
     bool first = true;
