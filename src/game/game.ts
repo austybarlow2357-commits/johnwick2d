@@ -77,6 +77,7 @@ const ACHIEVEMENTS = [
   { id: 'parry', name: 'THE PARRY', sub: 'the blade answers lead' },
   { id: 'holds', name: 'THE SUIT HOLDS', sub: 'one half-breath left' },
   { id: 'sands', name: 'THE CARAVAN', sub: 'sand in the colonnade' },
+  { id: 'daisy', name: 'THE DOG', sub: 'one bark, one room turned' },
 ];
 
 /** Each boss wears his own suit. */
@@ -2794,6 +2795,8 @@ export class Game {
       this.audio.bark();
       this.fx.ring(d.x, d.y, 40, 'rgba(255,220,160,0.8)', 0.4);
       if (someone) this.fx.text(d.x, d.y - 26, 'BARK', '#ffd9a0', 15);
+      // The dog earns his own shelf: one bark, one room turned around.
+      if (someone) this.unlock('daisy');
       d.barkCd = 8 + Math.random() * 4;
     }
   }

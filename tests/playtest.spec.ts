@@ -1816,11 +1816,12 @@ test('the dog turns a room around with one bark', async ({ page }) => {
     const before = { aim: e.aim };
     g.updateDaisy(0.016);
     const after = { aim: e.aim, stun: e.stun, lastSeenX: e.lastSeenX, dogX: g.daisy.x };
-    return { before, after };
+    return { before, after, won: g.ach.has('daisy') };
   });
   expect(res.after.stun, 'the bark holds him').toBeGreaterThan(1);
   expect(res.after.aim, 'he looks at the dog, not at you').not.toBe(res.before.aim);
   expect(res.after.lastSeenX, 'and you are only a rumour now').toBeLessThan(res.after.dogX + 90);
+  expect(res.won, 'and the dog earns his own shelf').toBe(true);
 });
 
 test('the espresso buys fast hands', async ({ page }) => {
