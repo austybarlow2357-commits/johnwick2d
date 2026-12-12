@@ -1693,11 +1693,13 @@ test('the thimble makes a parry worth two', async ({ page }) => {
     p.meleeHit = true;
     g.combo = 0;
     const before = g.combo;
+    g.fx.texts.length = 0;
     g.updateBullets(0.016);
-    return { before, after: g.combo, parries: g.parries };
+    return { before, after: g.combo, parries: g.parries, said: g.fx.texts.map((t: any) => t.text) };
   });
   expect(res.parries, 'the shot is still knocked aside').toBe(1);
   expect(res.after, 'and the thimble counts it double').toBe(res.before + 2);
+  expect(res.said, 'and the room hears it counted double').toContain('PARRY ×2');
 });
 
 test('the dog turns a room around with one bark', async ({ page }) => {

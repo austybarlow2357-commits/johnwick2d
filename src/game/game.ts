@@ -1125,6 +1125,10 @@ export class Game {
 
     // Movement. Crouching is half speed and half a footprint.
     const speed = p.speed * this.mods.speed * (p.reloadT > 0 ? 0.94 : 1) * (crouching ? 0.52 : 1) * (this.espressoT > 0 ? 1.18 : 1);
+    // Espresso steam: the cup works, and you can see it.
+    if (this.espressoT > 0 && Math.random() < dt * 7) {
+      this.fx.smoke(p.x + (Math.random() - 0.5) * 10, p.y - p.r - 6, 1, 'rgba(214,228,234,0.45)', -26);
+    }
     if (p.dashT <= 0) {
       const tx = move.x * speed;
       const ty = move.y * speed;
@@ -2844,7 +2848,11 @@ export class Game {
           this.combo += this.parryValue;
           this.comboT = 2.5 * this.mods.comboWindow;
           this.fx.sparks(b.x, b.y, Math.atan2(b.y - p.y, b.x - p.x), 7, '#dfe6f2', 1.1);
-          this.fx.text(p.x, p.y - p.r * 3.4, 'PARRY', '#dfe6f2', 15);
+          this.fx.text(
+            p.x, p.y - p.r * 3.4,
+            this.parryValue > 1 ? `PARRY ×${this.parryValue}` : 'PARRY',
+            this.parryValue > 1 ? '#8fd6e6' : '#dfe6f2', 15,
+          );
           this.audio.hit();
         } else if (p.iFrames <= 0 && p.dashT <= 0 && segCircle(px, py, b.x, b.y, p.x, p.y, p.r + b.r)) {
           this.hurtPlayer(b.dmg, Math.atan2(dy, dx));
