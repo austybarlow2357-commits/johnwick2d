@@ -93,6 +93,10 @@ export const GEAR: GearItem[] = [
     desc: 'A favour, called in. One more death, unearned.',
   },
   {
+    id: 'thimble', name: 'THE THIMBLE', rarity: 'rare',
+    desc: 'A seamstress\'s steel. Parries count double in the kata.',
+  },
+  {
     id: 'daisy', name: 'DAISY', rarity: 'rare',
     desc: 'A corgi. She barks. They turn around.',
   },

@@ -214,6 +214,8 @@ export class Game {
   tonicT = 0;
   /** The espresso: fast hands. Stacks to 24, never past. */
   espressoT = 0;
+  /** The thimble: what a parry is worth in the kata. */
+  parryValue = 1;
   /** Trophies won, across every run. */
   ach = new Set<string>();
   private achToasts: { name: string; sub: string; t: number; max: number }[] = [];
@@ -383,6 +385,7 @@ export class Game {
     this.streakT = 0;
     this.tonicT = 0;
     this.espressoT = 0;
+    this.parryValue = 1;
     this.gameOverT = 0;
     this.goDriftT = 0;
     this.newRoom(quiet);
@@ -906,6 +909,7 @@ export class Game {
       case 'espresso': this.mods.dashCd *= 0.65; break;
       case 'watch': this.mods.focusMax *= 1.6; break;
       case 'glove': this.mods.comboWindow *= 1.5; break;
+      case 'thimble': this.parryValue = 2; break;
       case 'marker': this.markers++; break;
       case 'daisy': this.hasDaisy = true; break;
       default: break;
@@ -2837,7 +2841,7 @@ export class Game {
           dead = true;
           this.parries++;
           this.unlock('parry');
-          this.combo++;
+          this.combo += this.parryValue;
           this.comboT = 2.5 * this.mods.comboWindow;
           this.fx.sparks(b.x, b.y, Math.atan2(b.y - p.y, b.x - p.x), 7, '#dfe6f2', 1.1);
           this.fx.text(p.x, p.y - p.r * 3.4, 'PARRY', '#dfe6f2', 15);

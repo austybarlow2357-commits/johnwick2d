@@ -1668,6 +1668,38 @@ test('the belt takes a sidearm after the blade', async ({ page }) => {
   expect(res.slots, 'the blade rides beside two guns').toBe(3);
 });
 
+test('the thimble makes a parry worth two', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    g.collect({ kind: 'gear', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150, gearId: 'thimble' });
+    g.collect({ kind: 'katana', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150 });
+    const blade = p.weapons.find((w: any) => w.def.blade);
+    p.slot = p.weapons.indexOf(blade);
+    g.bullets.length = 0;
+    g.room.props = [];
+    g.bullets.push({
+      x: p.x + 26, y: p.y, vx: -420, vy: 0, r: 4, dmg: 12, life: 1,
+      from: 'enemy', pierce: 0, kind: 'enemy', hitIds: [], trail: 0,
+    });
+    p.meleeT = 0.3;
+    p.meleeKind = 'sweep';
+    p.meleeAngle = 0;
+    p.meleeHit = true;
+    g.combo = 0;
+    const before = g.combo;
+    g.updateBullets(0.016);
+    return { before, after: g.combo, parries: g.parries };
+  });
+  expect(res.parries, 'the shot is still knocked aside').toBe(1);
+  expect(res.after, 'and the thimble counts it double').toBe(res.before + 2);
+});
+
 test('the dog turns a room around with one bark', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
