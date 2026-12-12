@@ -6,11 +6,15 @@ mergeInto(LibraryManager.library, {
   touchMoveY: function () {
     return window.__tmy || 0;
   },
-  /** One-shot button flags: read clears, so a press is never double-counted. */
+  /** One-shot button flags: read clears, so a press is never double-counted.
+   *  A flag named with a leading ~ sticks: probes want a held switch, not a
+   *  press. */
   touchFlag: function (namePtr) {
     var n = UTF8ToString(namePtr);
-    var v = !!window['__tf_' + n];
-    window['__tf_' + n] = false;
+    var key = '__tf_' + n;
+    if (n.charAt(0) === '~') return window[key] ? 1 : 0;
+    var v = !!window[key];
+    window[key] = false;
     return v ? 1 : 0;
   },
 

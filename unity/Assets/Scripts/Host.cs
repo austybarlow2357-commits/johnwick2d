@@ -156,7 +156,10 @@ public class Host : MonoBehaviour
     suitMat.color = flashT > 0 ? Color.Lerp(suitBase, Color.white, flashT / 0.12f) : suitBase;
 
     int mr = Rooms.RoomOf(pos.x), pr = Rooms.RoomOf(player.pos.x);
-    float distP = Vector2.Distance(pos, player.pos);
+    // Floor distance, not through the air: the player's position carries the
+    // eye height, and a lunge is a matter of the floor between two people.
+    float dx = pos.x - player.pos.x, dz = pos.z - player.pos.z;
+    float distP = Mathf.Sqrt(dx * dx + dz * dz);
     Vector3 target = player.pos;
 
     switch (state)

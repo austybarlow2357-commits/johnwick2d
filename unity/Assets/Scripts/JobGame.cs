@@ -17,9 +17,15 @@ public class JobGame : MonoBehaviour
   public Rooms rooms;
   public PlayerFPS player;
   public Rifle rifle;
+  public Blade blade;
   public Daisy daisy;
   public Hud hud;
   public readonly List<Host> hosts = new List<Host>();
+
+  /** Owns THE BLADE: a wraith carried it here, and now it rides the belt. */
+  public bool hasBlade;
+  /** The probe flag: the blade's arc explains itself on the console. */
+  public bool traceOn;
 
   public int wave, kills, daisyKills, score, combo, maxCombo;
   public float comboT, introT, gapT, spawnT, flickT;
@@ -68,6 +74,10 @@ public class JobGame : MonoBehaviour
     rifle.player = player;
     rifle.game = this;
     rifle.rooms = rooms;
+
+    blade = new GameObject("blade").AddComponent<Blade>();
+    blade.player = player;
+    blade.game = this;
 
     daisy = new GameObject("daisy").AddComponent<Daisy>();
     daisy.rooms = rooms;
@@ -160,11 +170,47 @@ public class JobGame : MonoBehaviour
       // instead of an exception killing the whole update and freezing the game.
       Tick("player", () => player.Update0(dt, locked || TouchInput.IsTouch));
       Tick("rifle", () => rifle.Update0(dt));
+      Tick("blade", () => blade.Update0(dt));
       Tick("daisy", () => daisy.Update0(dt));
       for (int i = hosts.Count - 1; i >= 0; i--) { int k = i; Tick("host" + k, () => hosts[k].Update0(dt)); if (hosts[k].Gone) hosts.RemoveAt(k); }
 
-      if ((Input.GetMouseButtonDown(0) || TouchInput.Flag("fire")) && (locked || TouchInput.IsTouch)) rifle.TryFire();
+      // The hand answers with whatever is in it: the rifle fires, the blade
+      // sweeps — and the right hand always gets the slice.
+      bool aimed = locked || TouchInput.IsTouch;
+      bool firePressed = Input.GetMouseButtonDown(0) || TouchInput.Flag("fire");
+      if (blade.equipped)
+      {
+        if (firePressed && aimed) blade.Sweep();
+        if ((Input.GetMouseButtonDown(1) || TouchInput.Flag("slice")) && aimed) blade.Slice();
+      }
+      else if (firePressed && aimed) rifle.TryFire();
       if (Input.GetKeyDown(KeyCode.R) || TouchInput.Flag("reload")) rifle.Reload();
+      // V — and the BLADE button on a phone — puts the steel back in the hand.
+      if ((Input.GetKeyDown(KeyCode.V) || TouchInput.Flag("blade")) && hasBlade && aimed)
+      {
+        blade.Toggle();
+        hud.Callout(blade.equipped ? "THE BLADE" : "THE RIFLE");
+      }
+      // Test hook: the page sets __tf_getblade and the steel lands at his feet.
+      if (TouchInput.Flag("getblade")) DropPickup(player.pos, "blade");
+      // Test hook: the probe flag makes the blade's arc explain itself.
+      if (TouchInput.Flag("~trace")) traceOn = true;
+      // Test hook: the page sets __tf_hostat and a rusher drops in right in
+      // front of the player — the blade's test cannot spend it chasing one
+      // across three rooms while Daisy mows the field.
+      if (TouchInput.Flag("~hostat"))
+      {
+        var hg = new GameObject("host");
+        var nh = hg.AddComponent<Host>();
+        nh.player = player;
+        nh.rooms = rooms;
+        nh.game = this;
+        float sy = Mathf.Sin(player.yaw * Mathf.Deg2Rad), cy = Mathf.Cos(player.yaw * Mathf.Deg2Rad);
+        nh.Setup(Host.Kind.Rusher, player.pos + new Vector3(sy, 0, cy) * 4.2f, Random.Range(0, 99));
+        nh.hp = nh.maxHp = 6;
+        nh.speed = 0;
+        hosts.Add(nh);
+      }
 
       if (spawnQueue.Count > 0)
       {
@@ -227,7 +273,8 @@ public class JobGame : MonoBehaviour
     if ((Input.GetKeyDown(KeyCode.Q) || TouchInput.Flag("swap")) && !locked) Back();
 
     hud.SetHp(Mathf.Max(0, player.hp));
-    hud.SetMag(rifle.mag, rifle.reloadT > 0);
+    if (blade.equipped) hud.SetBlade();
+    else hud.SetMag(rifle.mag, rifle.reloadT > 0);
     hud.SetLedger(score, best, wave + 1, kills, combo);
     Publish();
   }
@@ -274,7 +321,10 @@ public class JobGame : MonoBehaviour
     gapT = 1.6f;
     lobbyFirst = true;
     if (w > 0)
-      hud.Banner("WAVE " + (w + 1) + " / 5", w >= 3 ? "they are not asking twice" : "more coming through the doors");
+      hud.Banner("WAVE " + (w + 1) + " / 5",
+        w == 1 ? "hooded ones come — they carry steel"
+        : w >= 3 ? "they are not asking twice"
+        : "more coming through the doors");
   }
 
   void SpawnNext()
@@ -330,9 +380,11 @@ public class JobGame : MonoBehaviour
       Bridge.Store("jobBest", best);
       Bridge.Store("jobBestLatest", best);
     }
-    // The floor is stocked kill by kill, the same as the 2D run.
+    // The floor is stocked kill by kill, the same as the 2D run. And the
+    // hooded ones carry steel: a wraith drops THE BLADE the first time.
     float roll = Random.value;
-    if (roll < 0.3f) DropPickup(h.pos, "health");
+    if (h.kind == Host.Kind.Wraith && !hasBlade) DropPickup(h.pos, "blade");
+    else if (roll < 0.3f) DropPickup(h.pos, "health");
     else if (roll < 0.4f) DropPickup(h.pos, "tonic");
   }
 
@@ -341,10 +393,16 @@ public class JobGame : MonoBehaviour
 
   void DropPickup(Vector3 at, string kind)
   {
-    var go = GameObject.CreatePrimitive(kind == "health" ? PrimitiveType.Cube : PrimitiveType.Capsule);
-    go.transform.localScale = kind == "health" ? Vector3.one * 0.55f : new Vector3(0.42f, 0.6f, 0.42f);
+    // The blade is a long thin thing, not a bottle: steel on the floor.
+    var go = GameObject.CreatePrimitive(
+      kind == "health" || kind == "blade" ? PrimitiveType.Cube : PrimitiveType.Capsule);
+    go.transform.localScale = kind == "health" ? Vector3.one * 0.55f
+      : kind == "blade" ? new Vector3(0.16f, 0.16f, 2.2f)
+      : new Vector3(0.42f, 0.6f, 0.42f);
     go.GetComponent<MeshRenderer>().sharedMaterial =
-      Rooms.Mat(kind == "health" ? Rooms.Hex("#c94a4a") : Rooms.Hex("#f2d98a"), true, 1.6f);
+      kind == "health" ? Rooms.Mat(Rooms.Hex("#c94a4a"), true, 1.6f)
+      : kind == "blade" ? Rooms.Mat(Rooms.Hex("#dfe8f6"), true, 1.1f)
+      : Rooms.Mat(Rooms.Hex("#f2d98a"), true, 1.6f);
     Destroy(go.GetComponent<Collider>());
     var at2 = at + Vector3.up * 0.9f;
     go.transform.position = at2;
@@ -367,6 +425,22 @@ public class JobGame : MonoBehaviour
         {
           player.hp = Mathf.Min(player.maxHp, player.hp + 2);
           hud.Callout("+2 SUIT");
+        }
+        else if (pk.kind == "blade")
+        {
+          // The first blade rides the belt and comes out of the scabbard;
+          // a second one is just score, the same as the 2D run.
+          if (!hasBlade)
+          {
+            hasBlade = true;
+            blade.Equip();
+            hud.Callout("THE BLADE");
+          }
+          else
+          {
+            score += 250;
+            hud.Callout("ANOTHER EDGE");
+          }
         }
         else
         {
@@ -409,9 +483,13 @@ public class JobGame : MonoBehaviour
   {
     sb.Length = 0;
     sb.Append("{\"phase\":\"").Append(phase).Append("\",\"locked\":").Append(locked ? "true" : "false");
+    sb.Append(",\"mv\":").Append(player.lastMove.magnitude.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+    sb.Append(",\"mvf\":").Append(player.lastMove.y.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
     sb.Append(",\"wave\":").Append(wave + 1).Append(",\"kills\":").Append(kills);
     sb.Append(",\"daisyKills\":").Append(daisyKills).Append(",\"score\":").Append(score);
     sb.Append(",\"hp\":").Append(player.hp).Append(",\"mag\":").Append(rifle.mag);
+    sb.Append(",\"hasBlade\":").Append(hasBlade ? "true" : "false");
+    sb.Append(",\"bladed\":").Append(blade.equipped ? "true" : "false");
     sb.Append(",\"combo\":").Append(combo).Append(",\"streakN\":").Append(streakN)
       .Append(",\"tonicT\":").Append(player.tonicT.ToString("F1", System.Globalization.CultureInfo.InvariantCulture))
       .Append(",\"best\":\"").Append(best).Append("\"");
@@ -453,7 +531,10 @@ public class JobGame : MonoBehaviour
     {
       sb.Append(",\"hostX\":").Append(nearest.pos.x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
       sb.Append(",\"hostZ\":").Append(nearest.pos.z.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
-      float hd = Vector2.Distance(nearest.pos, player.pos);
+      // Floor distance — the page steers and measures on the floor, the way
+      // the blade's own arc does.
+      float ndx = nearest.pos.x - player.pos.x, ndz = nearest.pos.z - player.pos.z;
+      float hd = Mathf.Sqrt(ndx * ndx + ndz * ndz);
       float hhp = nearest.hp;
       sb.Append(",\"hostD\":").Append(hd.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
       sb.Append(",\"hostHp\":").Append(hhp);

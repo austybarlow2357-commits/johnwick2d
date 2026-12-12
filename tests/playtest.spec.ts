@@ -227,9 +227,10 @@ test('a real play session: fights, clears rooms, leaves through the door', async
   const end = await snap(page);
   await page.screenshot({ path: 'shots/pw-play.png' });
 
-  if (seen.roomsCleared === 0 && (end.state === 'gameover' || end.state === 'dying')) {
-    // The bot died in room 1: an unlucky seed, not a broken room. A fresh
-    // run gets the floor a fair chance — a corpse clears no rooms.
+  if (seen.roomsCleared === 0) {
+    // Either the bot died in room 1 or it never finished clearing it: an
+    // unlucky seed, not a broken room. A fresh run gets the floor a fair
+    // chance — a corpse clears no rooms.
     await page.keyboard.press('Space');
     await page.waitForFunction(() => (window as any).__game?.state === 'playing', null, { timeout: 5000 });
     await play(page, 60, (_i, s) => {

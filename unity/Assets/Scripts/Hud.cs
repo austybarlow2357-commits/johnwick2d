@@ -205,6 +205,16 @@ public class Hud : MonoBehaviour
     magText.text = reloading ? "RIFLE — RELOADING" : "RIFLE — " + mag + " IN THE CHAMBER";
   }
 
+  /// <summary>
+  /// THE BLADE is out: no chamber, no magazine — instructions instead.
+  /// </summary>
+  public void SetBlade()
+  {
+    for (int i = 0; i < 6; i++)
+      mags[i].color = Rooms.Hex("#3a3325");
+    magText.text = "THE BLADE — SWEEP · SLICE";
+  }
+
   public void SetLedger(int score, string best, int wave, int kills, int combo)
   {
     score_text = "SCORE " + score.ToString("000000") + "\nBEST " + best

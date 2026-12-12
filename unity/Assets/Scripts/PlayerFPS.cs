@@ -20,6 +20,8 @@ public class PlayerFPS : MonoBehaviour
   /** THE TONIC: seconds of ×2 damage left on the clock. */
   public float tonicT;
   Vector2 dashDir;
+  /** The last wish vector this frame — for the bridge's own eyes. */
+  public Vector2 lastMove;
 
   public void Update0(float dt, bool active)
   {
@@ -64,6 +66,7 @@ public class PlayerFPS : MonoBehaviour
     hurtT = Mathf.Max(0, hurtT - dt);
 
     Vector2 move = dir;
+    lastMove = dir;
     float speed = 24f;
     if (dashT > 0)
     {

@@ -8,6 +8,8 @@ import { test, expect, type Page } from '@playwright/test';
 type Job = {
   phase: string;
   locked: boolean;
+  mv: number;
+  mvf: number;
   wave: number;
   kills: number;
   daisyKills: number;
@@ -25,6 +27,8 @@ type Job = {
   enemies: number;
   daisyX: number;
   daisyZ: number;
+  hasBlade: boolean;
+  bladed: boolean;
   hostX: number;
   hostZ: number;
   hostD: number;
@@ -245,4 +249,82 @@ test('THE JOB drinks THE TONIC, the same heavy hands as the 2D run', async ({ pa
   await page.waitForTimeout(600);
   const j = await job(page);
   expect(j && j.tonicT, 'the tonic is on the clock').toBeGreaterThan(0);
+});
+
+test('THE JOB 3D takes THE BLADE off the floor: a sweep for the crowd', async ({ page }) => {
+  await page.goto('/unity/');
+  await waitPhase(page, 'play');
+  await page.mouse.click(640, 360);
+  await expect.poll(async () => (await job(page))?.locked ?? false).toBe(true);
+
+  // The blade hook: the steel lands at his feet and he takes it.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).__tf_getblade = true;
+    (window as any)['__tf_~trace'] = true;
+    (window as any)['__tf_~hostat'] = true;
+  });
+  await expect
+    .poll(async () => (await job(page))?.hasBlade ?? false, { timeout: 8000, message: 'the blade rides the belt' })
+    .toBe(true);
+  const bladed = await job(page);
+  expect(bladed.bladed, 'and it is the one in his hand').toBe(true);
+
+  // Walk the blade's home: whoever is nearest gets steered onto, and if they
+  // are still far off, the player walks into the swing. Daisy clears rooms at
+  // her own pace, so the test cannot wait on luck alone.
+  const near = (j: Job) => {
+    let bd = 1e9;
+    for (const h of j.hosts) bd = Math.min(bd, Math.hypot(h.x - j.px, h.z - j.pz));
+    return bd;
+  };
+  /** The floor distance to one named host. */
+  const nearTo = (j: Job, x: number, z: number) => Math.hypot(x - j.px, z - j.pz);
+
+  const steer = async (j: Job) => {
+    let best = null, bd = 1e9;
+    for (const h of j.hosts) {
+      const d = (h.x - j.px) ** 2 + (h.z - j.pz) ** 2;
+      if (d < bd) { bd = d; best = h; }
+    }
+    if (!best) return null;
+    const sy = Math.sin((j.yaw * Math.PI) / 180);
+    const cy = Math.cos((j.yaw * Math.PI) / 180);
+    const ex = best.x - j.px, ez = best.z - j.pz;
+    const depth = ex * sy + ez * cy;
+    const right = ex * cy - ez * sy;
+    const want = depth > 1 ? Math.atan2(right, depth) : Math.sign(right || 1) * Math.PI / 2;
+    let dyaw = (want * 180) / Math.PI;
+    while (dyaw > 180) dyaw -= 360;
+    while (dyaw < -180) dyaw += 360;
+    // Yaw turns at 0.11 degrees per pixel: move by however many pixels the
+    // correction needs. Two passes converge the way a player re-aims.
+    await page.mouse.move(640 + dyaw / 0.11, 360);
+    await page.waitForTimeout(120);
+    return best;
+  };
+
+  let hit = false;
+  const diag: string[] = [];
+  // A rusher drops in ahead of the player and stands there: the blade's test
+  // is about the arc, not about the building's geometry.
+  for (let i = 0; i < 8 && !hit; i++) {
+    await page.evaluate(() => { (window as any)['__tf_~hostat'] = true; });
+    const j0 = await job(page);
+    const spawned = j0.hosts[j0.hosts.length - 1];
+    await steer(j0);
+    const j = await job(page);
+    const dc = nearTo(j, spawned.x, spawned.z);
+    const before = j.hostHp;
+    await page.mouse.down();
+    await page.waitForTimeout(110);
+    await page.mouse.up();
+    const after = await job(page);
+    diag.push(`${i}: sweep dc=${dc.toFixed(1)} before=${before} after=${after ? after.hostHp : '?'} bladed=${after?.bladed} enemies=${after?.enemies}`);
+    if (after && after.hostHp < before) hit = true;
+    await page.waitForTimeout(520); // the sweep's own clock
+  }
+  // eslint-disable-next-line no-console
+  console.log('BLADE DIAG\n' + diag.join('\n'));
+  expect(hit, 'the sweep lands where the hand points').toBe(true);
 });

@@ -154,7 +154,7 @@ public class Rifle : MonoBehaviour
     return tracerMat;
   }
 
-  void Blood(Vector3 at)
+  public void Blood(Vector3 at)
   {
     for (int i = 0; i < 4; i++)
     {
