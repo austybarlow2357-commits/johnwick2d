@@ -1561,6 +1561,8 @@ export class Game {
       stuckT: 0,
       stuckX: x,
       stuckY: y,
+      footD: Math.random() * 30,
+      footSide: 1,
       slowMul: this.room.biome.weather === 'snow' ? 0.88 : 1,
     };
     // He comes in through the door: walk in first, then make himself known.
@@ -1662,6 +1664,20 @@ export class Game {
         const side = angleTo(e.x, e.y, p.x, p.y) + (Math.random() < 0.5 ? 1 : -1) * Math.PI * 0.5;
         e.knockX += Math.cos(side) * 320;
         e.knockY += Math.sin(side) * 320;
+      }
+      // The snow keeps everyone: the hosts write their own way through it.
+      if (this.room.biome.weather === 'snow' && moved2 > 0.01) {
+        e.footD += Math.sqrt(moved2);
+        if (e.footD > 46) {
+          e.footD = 0;
+          e.footSide *= -1;
+          const off = e.footSide * 5;
+          this.decals?.step(
+            e.x + Math.cos(e.face + Math.PI / 2) * off,
+            e.y + Math.sin(e.face + Math.PI / 2) * off,
+            e.face,
+          );
+        }
       }
     }
 

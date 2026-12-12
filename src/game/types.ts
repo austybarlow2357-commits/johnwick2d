@@ -139,6 +139,9 @@ export interface Enemy {
   stuckT: number;
   stuckX: number;
   stuckY: number;
+  /** Footprint cadence in the snow, same as the player's. */
+  footD: number;
+  footSide: number;
   /** The weather tax on his legs: 0.88 in the snow, 1 everywhere else. */
   slowMul: number;
 }
