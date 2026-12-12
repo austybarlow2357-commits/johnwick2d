@@ -208,6 +208,25 @@ test('THE JOB on a phone: the page stick walks him through the rooms', async ({ 
     Math.hypot(after.px - before.px, after.pz - before.pz),
     'the virtual stick walks him',
   ).toBeGreaterThan(1);
+
+  // The BLADE button rides the touch row: tap it once with the steel on the
+  // floor and the button puts it in his hand — the phone gets the same hand
+  // as the V key. (The pickup itself already draws it; the tap toggles it
+  // back out and in again, so one tap must land on "in his hand".)
+  await page.evaluate(() => { (window as any).__tf_getblade = true; });
+  await expect
+    .poll(async () => (await job(page))?.hasBlade ?? false, { timeout: 8000 })
+    .toBe(true);
+  const bladeBtn = page.locator('.tbtn', { hasText: 'BLADE' });
+  await expect(bladeBtn).toHaveCount(1);
+  await bladeBtn.dispatchEvent('pointerdown');
+  await page.waitForTimeout(200);
+  const sheathed = await job(page);
+  expect(sheathed.bladed, 'one tap sheathes it').toBe(false);
+  await bladeBtn.dispatchEvent('pointerdown');
+  await expect
+    .poll(async () => (await job(page))?.bladed ?? false, { timeout: 4000, message: 'the BLADE button equips the steel' })
+    .toBe(true);
   await ctx.close();
 });
 
