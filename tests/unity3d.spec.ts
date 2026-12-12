@@ -355,6 +355,18 @@ test('THE JOB 3D drinks THE ESPRESSO: fast hands on a clock', async ({ page }) =
   expect(j.espressoT, 'twelve seconds of fast hands').toBeGreaterThan(8);
 });
 
+test('THE JOB 3D credits DAISY for the bite: the dog earns his own shelf', async ({ page }) => {
+  await page.goto('/unity/', { waitUntil: 'commit' });
+  await waitPhase(page, 'play');
+
+  // A host at her feet: one bite and the kill feed says DAISY.
+  await page.evaluate(() => { (window as any)['__tf_~hostat'] = true; });
+  await expect
+    .poll(async () => (await job(page))?.daisyKills ?? 0, { timeout: 12000, message: 'daisy lands a bite' })
+    .toBeGreaterThan(0);
+  expect((await job(page))!.feed, 'the feed credits the dog').toContain('DAISY');
+});
+
 test('THE JOB 3D takes THE BLADE off the floor: a sweep for the crowd', async ({ page }) => {
   await page.goto('/unity/', { waitUntil: 'commit' });
   await waitPhase(page, 'play');

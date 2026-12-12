@@ -412,6 +412,8 @@ public class JobGame : MonoBehaviour
     {
       daisyKills++;
       score += 60;
+      // The dog earns his own shelf, inside the job too.
+      Unlock("daisy");
     }
     else
     {
