@@ -1278,3 +1278,27 @@ test('the wraith blinks: he is simply closer', async ({ page }) => {
   expect(s.state).toBe('seek');
   expect(s.d, 'he closed the gap').toBeLessThan(d0 - 30);
 });
+
+test('the death sentence names what ended the run', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  // A rusher beside him, then the fatal hit: the sentence names the rusher.
+  const res = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.markers = 0;
+    g.spawnEnemy('rusher', g.player.x + 60, g.player.y);
+    const e = g.enemies[g.enemies.length - 1];
+    g.enemies.forEach((o: any) => { if (o !== e) o.alive = false; });
+    e.state = 'seek';
+    g.player.hp = 1;
+    g.player.iFrames = 0;
+    g.player.dashT = 0;
+    g.hurtPlayer(5, 0);
+    return { cause: g.causeText, sub: g.causeSub };
+  });
+  expect(res.cause, 'the rusher signed the death sentence').toBe('RUSHER');
+  expect(res.sub, 'and baba yaga takes the blame').toContain('baba yaga');
+});

@@ -208,6 +208,10 @@ export class Game {
   private shelfFrom: 'title' | 'paused' = 'title';
   /** Seconds of orbital pan over the fallen suit on the game-over screen. */
   private goDriftT = 0;
+  /** The death sentence, earned: who ended the run and how. */
+  private causeText = '';
+  /** The difficulty's own words for the same ending. */
+  private causeSub = '';
   /** Fade-from-black on every state change; '' means "not initialised yet". */
   private fadeT = 0;
   private fadeState = '';
@@ -2612,6 +2616,23 @@ export class Game {
         p.hp = 0;
         this.audio.death();
         this.audio.stopMusic();
+        // The death sentence, earned: name what ended the run, and let the
+        // difficulty speak for itself. The killer is the nearest living enemy
+        // at the moment the suit fell — honest enough, and it never lies.
+        let killer: Enemy | null = null;
+        let kd = 1e9;
+        for (const e of this.enemies) {
+          if (!e.alive) continue;
+          const d = Math.hypot(e.x - p.x, e.y - p.y);
+          if (d < kd) { kd = d; killer = e; }
+        }
+        this.causeText = killer && kd < 320 ? ENEMIES[killer.kind].name : 'THE ROOM';
+        this.causeSub =
+          this.diffIndex === 0
+            ? 'professional — and it still ended you'
+            : this.diffIndex === 2
+              ? 'excommunicated, as ever'
+              : 'baba yaga, in the end';
         // Death is not a cut. One beat of slow motion while the room keeps
         // moving, then the screen.
         this.state = 'dying';
@@ -4352,7 +4373,13 @@ export class Game {
     // Scale the banner and the stat columns so narrow windows never clip.
     const titleSize = Math.min(46, this.vw / 13);
     this.text(ctx, 'EXCOMMUNICATED', cx, this.vh / 2 - 90, { size: titleSize, color: '#f4f2ea', align: 'center', spacing: `${Math.min(8, this.vw / 60)}px` });
-    this.text(ctx, 'he got you', cx, this.vh / 2 - 58, { size: 13, color: '#8d1f24', align: 'center', spacing: '4px' });
+    // The death sentence, earned: who ended the run, and in whose name.
+    if (this.causeText) {
+      this.text(ctx, `ENDED BY ${this.causeText}`, cx, this.vh / 2 - 58, { size: 13, color: '#8d1f24', align: 'center', spacing: '4px' });
+      this.text(ctx, this.causeSub, cx, this.vh / 2 - 40, { size: 11, color: '#6b6f7d', align: 'center', spacing: '2px' });
+    } else {
+      this.text(ctx, 'he got you', cx, this.vh / 2 - 58, { size: 13, color: '#8d1f24', align: 'center', spacing: '4px' });
+    }
 
     const rows: [string, string][] = [
       ['SCORE', String(this.score)],
