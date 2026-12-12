@@ -49,7 +49,14 @@ const server = createServer(async (req, res) => {
     // Content-Encoding: gzip — checked before the stat fallback runs.
     let body = null;
     let gzipped = false;
-    if (!path.toLowerCase().endsWith('.gz')) {
+    if (path.toLowerCase().endsWith(".gz")) {
+      try {
+        body = await readFile(file);
+        gzipped = true;
+      } catch {
+        body = null;
+      }
+    } else {
       try {
         body = await readFile(file + '.gz');
         gzipped = true;

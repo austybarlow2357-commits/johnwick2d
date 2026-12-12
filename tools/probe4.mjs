@@ -1,0 +1,11 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ channel: 'chrome' });
+const p = await b.newPage();
+p.on('console', (m) => console.log('C', m.text().slice(0, 120)));
+p.on('pageerror', (e) => console.log('PE', String(e).slice(0, 120)));
+p.on('response', (r) => { if (/unity-job-bridge|loader|framework/.test(r.url())) console.log('R', r.status(), r.url()); });
+await p.goto('http://localhost:4173/unity/');
+for (let i = 0; i < 25; i++) await p.waitForTimeout(1000);
+console.log('hasJob', await p.evaluate(() => typeof window.__job));
+console.log('hasPublish', await p.evaluate(() => typeof window.jobPublish));
+await b.close();

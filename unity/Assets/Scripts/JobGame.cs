@@ -217,6 +217,8 @@ public class JobGame : MonoBehaviour
       }
       else if (firePressed && aimed) rifle.TryFire();
       if (Input.GetKeyDown(KeyCode.R) || TouchInput.Flag("reload")) rifle.Reload();
+      // THE TICA: the sidearm fires alongside the rifle — a quick double-tap.
+      if (player.hasSidearm && !blade.equipped && firePressed && aimed) rifle.TryFireSide();
       // V — and the BLADE button on a phone — puts the steel back in the hand.
       if ((Input.GetKeyDown(KeyCode.V) || TouchInput.Flag("blade")) && hasBlade && aimed)
       {
@@ -243,6 +245,8 @@ public class JobGame : MonoBehaviour
         nh.speed = 0;
         hosts.Add(nh);
       }
+      // Test hook: the gunner's gun — a sidearm lands at his feet.
+      if (TouchInput.Flag("~sidearm")) DropPickup(player.pos, "sidearm");
 
       if (spawnQueue.Count > 0)
       {
@@ -435,6 +439,8 @@ public class JobGame : MonoBehaviour
     // hooded ones carry steel: a wraith drops THE BLADE the first time.
     float roll = Random.value;
     if (h.kind == Host.Kind.Wraith && !hasBlade) DropPickup(h.pos, "blade");
+    // The gunner's gun: a sidearm drops for the belt, the same as the 2D run.
+    else if (h.kind == Host.Kind.Gunner && !player.hasSidearm) DropPickup(h.pos, "sidearm");
     else if (roll < 0.3f) DropPickup(h.pos, "health");
     else if (roll < 0.4f) DropPickup(h.pos, "tonic");
   }
@@ -491,6 +497,21 @@ public class JobGame : MonoBehaviour
           {
             score += 250;
             hud.Callout("ANOTHER EDGE");
+          }
+        }
+        else if (pk.kind == "sidearm")
+        {
+          // The sidearm rides the belt; a second one is just score.
+          if (!player.hasSidearm)
+          {
+            player.hasSidearm = true;
+            player.sideAmmo = 2;
+            hud.Callout("THE TICA");
+          }
+          else
+          {
+            score += 250;
+            hud.Callout("ANOTHER GUN");
           }
         }
         else
@@ -620,6 +641,8 @@ public class JobGame : MonoBehaviour
     sb.Append(",\"daisyKills\":").Append(daisyKills).Append(",\"score\":").Append(score);
     sb.Append(",\"hp\":").Append(player.hp).Append(",\"mag\":").Append(rifle.mag);
     sb.Append(",\"hasBlade\":").Append(hasBlade ? "true" : "false");
+    sb.Append(",\"sidearm\":").Append(player.hasSidearm ? "true" : "false");
+    sb.Append(",\"sideAmmo\":").Append(player.sideAmmo);
     sb.Append(",\"bladed\":").Append(blade.equipped ? "true" : "false");
     sb.Append(",\"combo\":").Append(combo).Append(",\"streakN\":").Append(streakN)
       .Append(",\"tonicT\":").Append(player.tonicT.ToString("F1", System.Globalization.CultureInfo.InvariantCulture))

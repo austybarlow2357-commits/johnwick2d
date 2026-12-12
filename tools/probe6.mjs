@@ -1,0 +1,10 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ channel: 'chrome', args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-gpu'] });
+const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
+p.on('console', (m) => console.log('C', m.text().slice(0, 140)));
+p.on('response', async (r) => { if (/framework/.test(r.url())) { const h = await r.headers(); console.log('R', r.status(), r.url(), h['content-encoding'], h['content-type']); } });
+await p.goto('http://localhost:4173/unity/');
+for (let i = 0; i < 30; i++) await p.waitForTimeout(1000);
+console.log('bar', await p.evaluate(() => document.querySelector('#unity-progress-bar-full')?.style.width));
+console.log('warn', await p.evaluate(() => document.querySelector('#unity-warning')?.textContent?.trim().slice(0, 120)));
+await b.close();

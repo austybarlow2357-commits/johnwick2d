@@ -16,12 +16,54 @@ public class Rifle : MonoBehaviour
 
   public int mag = MagMax;
   public float fireCd, reloadT;
+  /** THE TICA: the gunner's sidearm. Two shots, quick hands, no reload. */
+  public float sideCd;
   Light flash;
 
   class Tr { public GameObject go; public float t; public float r = 0.16f; public bool uniform; }
   class Bl { public GameObject go; public Vector3 v; public float t; }
   readonly List<Tr> tracers = new List<Tr>();
   readonly List<Bl> blood = new List<Bl>();
+
+  /// <summary>THE TICA: the sidearm fires — a quick double-tap, no reload,
+  /// the same tracer line as the rifle but shorter and meaner.</summary>
+  public bool TryFireSide()
+  {
+    if (sideCd > 0 || player.sideAmmo <= 0) return false;
+    player.sideAmmo--;
+    sideCd = 0.22f;
+
+    Transform c = player.cam.transform;
+    Vector3 o = c.position;
+    Vector3 fwd = c.forward;
+    Vector3 dir = (fwd + c.right * Random.Range(-0.02f, 0.02f) + c.up * Random.Range(-0.02f, 0.02f)).normalized;
+
+    float wallT = 90f;
+    bool hitWall = false;
+    foreach (var b in rooms.colliders)
+    {
+      if (!b.sight) continue;
+      float t;
+      if (SegBox(o, dir, b, out t) && t < wallT) { wallT = t; hitWall = true; }
+    }
+    Host best = null;
+    float bestT = hitWall ? wallT : 90f;
+    foreach (var h in game.hosts)
+    {
+      if (!h.alive) continue;
+      float t;
+      if (SegCyl(o, dir, h.pos, 1.6f, out t) && t < bestT) { bestT = t; best = h; }
+    }
+    Vector3 end = o + dir * bestT;
+    Tracer(o + fwd * 1.2f + c.right * 0.7f - c.up * 0.4f, end);
+    flash.transform.position = o + fwd * 1.2f + c.right * 0.7f - c.up * 0.4f;
+    flash.intensity = 4;
+    if (best) { best.Damage(player.tonicT > 0 ? 2 : 1, false); Blood(end); }
+    else if (hitWall) Spark(end);
+    // An empty gun is score, the way the 2D run retires it.
+    if (player.sideAmmo <= 0) game.hud.Callout("TICA RETIRED");
+    return true;
+  }
 
   void Awake()
   {
@@ -35,6 +77,7 @@ public class Rifle : MonoBehaviour
   public void Update0(float dt)
   {
     fireCd -= dt;
+    sideCd -= dt;
     if (reloadT > 0)
     {
       reloadT -= dt;

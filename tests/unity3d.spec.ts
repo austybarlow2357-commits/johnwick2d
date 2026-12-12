@@ -33,6 +33,8 @@ type Job = {
   daisyX: number;
   daisyZ: number;
   hasBlade: boolean;
+  sidearm: boolean;
+  sideAmmo: number;
   bladed: boolean;
   hostX: number;
   hostZ: number;
@@ -58,7 +60,7 @@ test('THE JOB boots in Unity and you can walk inside the building', async ({ pag
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  await page.goto('/unity/');
+  await page.goto('/unity/', { waitUntil: 'commit' });
   // Unity WebGL takes its time to boot; the bridge publishes state as soon
   // as the first frame runs.
   await expect
@@ -131,7 +133,7 @@ test('THE JOB boots in Unity and you can walk inside the building', async ({ pag
 });
 
 test('THE JOB clears waves and keeps the ledger, and Q goes back to the lobby', async ({ page }) => {
-  await page.goto('/unity/');
+  await page.goto('/unity/', { waitUntil: 'commit' });
   await waitPhase(page, 'play');
   await page.mouse.click(640, 360);
   await expect.poll(async () => (await job(page))?.locked ?? false).toBe(true);
@@ -202,7 +204,7 @@ test('THE JOB clears waves and keeps the ledger, and Q goes back to the lobby', 
 test('THE JOB on a phone: the page stick walks him through the rooms', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 860, height: 420 }, hasTouch: true });
   const page = await ctx.newPage();
-  await page.goto('/unity/');
+  await page.goto('/unity/', { waitUntil: 'commit' });
   await waitPhase(page, 'play');
   const cdp = await ctx.newCDPSession(page);
   const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) =>
@@ -240,7 +242,7 @@ test('THE JOB on a phone: the page stick walks him through the rooms', async ({ 
 });
 
 test('THE JOB calls out back-to-back kills, the same as the 2D run', async ({ page }) => {
-  await page.goto('/unity/');
+  await page.goto('/unity/', { waitUntil: 'commit' });
   await waitPhase(page, 'play');
 
   // The page sets the streak hook and the two nearest hosts go down
@@ -277,7 +279,7 @@ test('THE JOB calls out back-to-back kills, the same as the 2D run', async ({ pa
 });
 
 test('THE JOB 3D floats a damage number off the hit', async ({ page }) => {
-  await page.goto('/unity/');
+  await page.goto('/unity/', { waitUntil: 'commit' });
   await waitPhase(page, 'play');
 
   // The page sets the hook and a damage number rides the hit: it rises,
@@ -292,7 +294,7 @@ test('THE JOB 3D floats a damage number off the hit', async ({ page }) => {
 });
 
 test('THE JOB 3D wounded elites carry a bar over the head', async ({ page }) => {
-  await page.goto('/unity/');
+  await page.goto('/unity/', { waitUntil: 'commit' });
   await waitPhase(page, 'play');
 
   // The page sets the hook and a wounded brute walks in: the elite bar
@@ -305,7 +307,7 @@ test('THE JOB 3D wounded elites carry a bar over the head', async ({ page }) => 
 });
 
 test('THE JOB drinks THE TONIC, the same heavy hands as the 2D run', async ({ page }) => {
-  await page.goto('/unity/');
+  await page.goto('/unity/', { waitUntil: 'commit' });
   await waitPhase(page, 'play');
 
   // The page sets the hook and the bottle lands at his feet; it drinks itself.
@@ -318,8 +320,29 @@ test('THE JOB drinks THE TONIC, the same heavy hands as the 2D run', async ({ pa
   expect(j && j.tonicT, 'the tonic is on the clock').toBeGreaterThan(0);
 });
 
+test('THE JOB 3D takes THE TICA off the floor: the gunner\u2019s sidearm', async ({ page }) => {
+  await page.goto('/unity/', { waitUntil: 'commit' });
+  await waitPhase(page, 'play');
+  await page.mouse.click(640, 360);
+  await expect.poll(async () => (await job(page))?.locked ?? false).toBe(true);
+
+  // The hook drops the gunner's gun at his feet and he takes it.
+  await page.evaluate(() => { (window as any)['__tf_~sidearm'] = true; });
+  await expect
+    .poll(async () => (await job(page))?.sidearm ?? false, { timeout: 8000, message: 'the sidearm rides the belt' })
+    .toBe(true);
+  const j = await job(page);
+  expect(j.sideAmmo, 'two shots in the chamber').toBe(2);
+
+  // A click fires it: the magazine empties, one shot at a time.
+  await page.mouse.click(640, 360);
+  await expect
+    .poll(async () => (await job(page))?.sideAmmo ?? 2, { timeout: 3000, message: 'the sidearm spends a shot' })
+    .toBeLessThan(2);
+});
+
 test('THE JOB 3D takes THE BLADE off the floor: a sweep for the crowd', async ({ page }) => {
-  await page.goto('/unity/');
+  await page.goto('/unity/', { waitUntil: 'commit' });
   await waitPhase(page, 'play');
   await page.mouse.click(640, 360);
   await expect.poll(async () => (await job(page))?.locked ?? false).toBe(true);
@@ -405,7 +428,7 @@ test('THE JOB 3D takes THE BLADE off the floor: a sweep for the crowd', async ({
 });
 
 test('THE JOB 3D dash leaves ghosts behind it', async ({ page }) => {
-  await page.goto('/unity/');
+  await page.goto('/unity/', { waitUntil: 'commit' });
   await waitPhase(page, 'play');
   await page.mouse.click(640, 360);
   await expect.poll(async () => (await job(page))?.locked ?? false, { timeout: 8000 }).toBe(true);

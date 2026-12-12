@@ -19,6 +19,9 @@ public class PlayerFPS : MonoBehaviour
   public float hurtT, invulnT, dashT, dashCd, bobT;
   /** THE TONIC: seconds of ×2 damage left on the clock. */
   public float tonicT;
+  /** The sidearm's magazine: the gunner's gun, carried like the blade. */
+  public bool hasSidearm;
+  public int sideAmmo = 2;
   Vector2 dashDir;
   /** The last wish vector this frame — for the bridge's own eyes. */
   public Vector2 lastMove;
