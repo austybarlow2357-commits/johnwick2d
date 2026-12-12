@@ -552,7 +552,9 @@ export class Game {
       const nav =
         this.input.wasPressed('ArrowUp') || this.input.wasPressed('ArrowDown') ||
         this.input.wasPressed('KeyW') || this.input.wasPressed('KeyS') || this.input.wasPressed('Tab');
-      if (nav || this.input.wasPressed('Enter') || this.input.wasPressed('Space')) {
+      if (nav) {
+        // The pointer owns the highlight while it rests on a button; a click
+        // picks it. ENTER and SPACE stay the keyboard's own, untouched.
         this.menuIndex = this.menuHover;
       }
     }

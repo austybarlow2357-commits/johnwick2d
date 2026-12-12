@@ -231,7 +231,7 @@ test('a real play session: fights, clears rooms, leaves through the door', async
     // The bot died in room 1: an unlucky seed, not a broken room. A fresh
     // run gets the floor a fair chance — a corpse clears no rooms.
     await page.keyboard.press('Space');
-    await page.waitForFunction(() => (window as any).__game.state === 'playing', null, { timeout: 5000 });
+    await page.waitForFunction(() => (window as any).__game?.state === 'playing', null, { timeout: 5000 });
     await play(page, 60, (_i, s) => {
       seen.kills = Math.max(seen.kills, s.kills);
       seen.roomsCleared = Math.max(seen.roomsCleared, s.roomsCleared);
@@ -1083,7 +1083,7 @@ test('the trophy shelf opens from the title and closes on a key', async ({ page 
 
   // And from the pause screen: it opens there, and closes back onto it.
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => (window as any).__game.state === 'playing');
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
   await page.keyboard.press('KeyP');
   await expect
     .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 3000 })
@@ -1166,7 +1166,7 @@ test('the game-over screen leads home, by key and by tap', async ({ browser }) =
 
   // And the tapped link goes home too.
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => (window as any).__game.state === 'playing');
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
   await die();
   await expect
     .poll(() => page.evaluate(() => (window as any).__game.state), { timeout: 5000 })
