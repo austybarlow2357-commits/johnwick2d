@@ -73,6 +73,7 @@ const ACHIEVEMENTS = [
   { id: 'regular', name: 'A REGULAR', sub: 'ten runs at the Continental' },
   { id: 'gilded', name: 'THE GOLD ROOM', sub: 'everything it holds is worth more' },
   { id: 'venice', name: 'THE DOWRY', sub: 'venice, and its snow' },
+  { id: 'parry', name: 'THE PARRY', sub: 'the blade answers lead' },
 ];
 
 /** Each boss wears his own suit. */
@@ -165,6 +166,8 @@ export class Game {
   kills = 0;
   combo = 0;
   comboT = 0;
+  /** Shots the blade has knocked aside this run. */
+  parries = 0;
   bestCombo = 0;
   markers = 1;
   roomsCleared = 0;
@@ -344,6 +347,7 @@ export class Game {
     this.score = 0;
     this.kills = 0;
     this.combo = 0;
+    this.parries = 0;
     this.comboT = 0;
     this.bestCombo = 0;
     this.roomsCleared = 0;
@@ -2300,6 +2304,20 @@ export class Game {
     this.fx.ring(e.x, e.y, 30, 'rgba(223,230,242,0.9)', 0.22);
   }
 
+  /** The parry window: a blade swing open, and the shot inside its arc. */
+  private parryOpen(bx: number, by: number): boolean {
+    const p = this.player;
+    if (p.meleeT <= 0) return false;
+    const ws = p.weapons[p.slot];
+    if (!ws?.def.blade) return false;
+    const d = Math.hypot(bx - p.x, by - p.y);
+    if (d > p.r + 56) return false;
+    const a = angleTo(p.x, p.y, bx, by);
+    let diff = Math.abs(((a - p.meleeAngle + Math.PI) % TAU) - Math.PI);
+    if (diff > Math.PI) diff = TAU - diff;
+    return diff < 1.35;
+  }
+
   private damageEnemy(e: Enemy, dmg: number, dir: number, melee = false, pierceShield = false) {
     if (!e.alive) return;
     let d = dmg;
@@ -2779,7 +2797,17 @@ export class Game {
           }
         }
       } else if (!dead && b.from === 'enemy') {
-        if (p.iFrames <= 0 && p.dashT <= 0 && segCircle(px, py, b.x, b.y, p.x, p.y, p.r + b.r)) {
+        // THE BLADE answers lead: a swing mid-flight knocks the shot aside.
+        if (this.parryOpen(b.x, b.y)) {
+          dead = true;
+          this.parries++;
+          this.unlock('parry');
+          this.combo++;
+          this.comboT = 2.5 * this.mods.comboWindow;
+          this.fx.sparks(b.x, b.y, Math.atan2(b.y - p.y, b.x - p.x), 7, '#dfe6f2', 1.1);
+          this.fx.text(p.x, p.y - p.r * 3.4, 'PARRY', '#dfe6f2', 15);
+          this.audio.hit();
+        } else if (p.iFrames <= 0 && p.dashT <= 0 && segCircle(px, py, b.x, b.y, p.x, p.y, p.r + b.r)) {
           this.hurtPlayer(b.dmg, Math.atan2(dy, dx));
           dead = true;
         }

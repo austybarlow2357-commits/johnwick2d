@@ -1470,7 +1470,8 @@ test('enemy guns bark softer: lead lands at 72%, swords stay honest', async ({ p
     const fire = (kind: string) => {
       g.spawnEnemyFor(kind, p.x + 220, p.y, Math.PI);
       const e = g.enemies[g.enemies.length - 1];
-      g.bullets.length = 0;
+      g.room.props = [];
+    g.bullets.length = 0;
       g.enemyFire(e);
       return { dmg: g.bullets[0].dmg, base: e.damage };
     };
@@ -1581,6 +1582,42 @@ test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', 
   await page.mouse.up();
   const kind = await page.evaluate(() => (window as any).__game.player.meleeKind);
   expect(kind, 'the left hand answers with a sweep').toBe('sweep');
+});
+
+test('the blade answers lead: a swing parries the shot', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const before = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const p = g.player;
+    g.collect({ kind: 'katana', x: p.x, y: p.y, vx: 0, vy: 0, t: 0, value: 150 });
+    const blade = p.weapons.find((w: any) => w.def.blade);
+    p.slot = p.weapons.indexOf(blade);
+    g.room.props = [];
+    g.bullets.length = 0;
+    // One shot, straight at the chest, into a swing already open.
+    g.bullets.push({
+      x: p.x + 26, y: p.y, vx: -420, vy: 0, r: 4, dmg: 12, life: 1,
+      from: 'enemy', pierce: 0, kind: 'enemy', hitIds: [], trail: 0,
+    });
+    p.meleeT = 0.3;
+    p.meleeKind = 'sweep';
+    p.meleeAngle = 0;
+    p.meleeHit = true; // the cut has happened; the parry is its wake
+    return { hp: p.hp };
+  });
+  await page.waitForTimeout(350);
+  const after = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    return { bullets: g.bullets.filter((b: any) => b.dmg === 12).length, parries: g.parries, hp: g.player.hp };
+  });
+  expect(after.bullets, 'the shot is knocked aside').toBe(0);
+  expect(after.parries, 'the parry counts').toBe(1);
+  expect(after.hp, 'the parry costs no blood').toBe(before.hp);
 });
 
 test('the kill feed keeps a ledger of the names that fell', async ({ page }) => {
