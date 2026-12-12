@@ -4120,7 +4120,7 @@ export class Game {
     ctx.restore();
 
     // --- top left: room info ---
-    this.text(ctx, `FLOOR ${this.room.floor} · ROOM ${this.roomIndex + 1}`, 26, 40, { size: 13, color: '#9aa0ad', spacing: '2px' });
+    this.text(ctx, `FLOOR ${this.room.floor} · ROOM ${this.roomIndex + 1} · ${this.room.biome.id.toUpperCase()}`, 26, 40, { size: 13, color: '#9aa0ad', spacing: '2px' });
     this.text(ctx, this.room.name, 26, 62, { size: 17, color: '#e8e6df', spacing: '1px' });
     const left = this.remainingEnemies();
     if (left > 0 && this.state === 'playing') {
@@ -4797,11 +4797,11 @@ export class Game {
       this.text(ctx, `SCORE ${this.score}  ·  KILLS ${this.kills}  ·  ${mm}:${ss}`, cx, statsY, {
         size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
       });
-      this.text(ctx, `FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}  ·  KATA ×${this.bestCombo}`, cx, statsY + 18, {
+      this.text(ctx, `FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}  ·  KATA ×${this.bestCombo}  ·  ${this.room.biome.id.toUpperCase()}`, cx, statsY + 18, {
         size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
       });
     } else {
-      this.text(ctx, `SCORE ${this.score}   ·   FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}   ·   KILLS ${this.kills}   ·   ${mm}:${ss}   ·   KATA ×${this.bestCombo}`, cx, statsY, {
+      this.text(ctx, `SCORE ${this.score}   ·   FLOOR ${this.room.floor} ROOM ${this.roomIndex + 1}   ·   KILLS ${this.kills}   ·   ${mm}:${ss}   ·   KATA ×${this.bestCombo}   ·   ${this.room.biome.id.toUpperCase()}`, cx, statsY, {
         size: 13, color: '#e8e6df', align: 'center', spacing: '1px',
       });
     }
