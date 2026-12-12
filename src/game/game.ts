@@ -4894,6 +4894,7 @@ export class Game {
       ['KILLS', String(this.kills)],
       ['BEST GUN KATA', `×${this.bestCombo}`],
       ['PARRIES', String(this.parries)],
+      ['SAVES LEFT', String(this.saves)],
       ['TIME', `${Math.floor(this.runTime / 60)}:${String(Math.floor(this.runTime % 60)).padStart(2, '0')}`],
     ];
     const dx = Math.min(170, this.vw / 2 - 30);
@@ -4903,16 +4904,16 @@ export class Game {
       this.text(ctx, val, cx + dx, y, { size: 15, color: '#e8e6df', align: 'right', spacing: '1px' });
     });
 
-    // A new record deserves a moment of gold.
+    // A new record deserves a moment of gold, under the ledger.
     if (this.newBest) {
       const pulse = 0.7 + Math.sin(this.gameOverT * 4) * 0.3;
-      this.text(ctx, '★ NEW BEST ★', cx, this.vh / 2 + 148, {
+      this.text(ctx, '★ NEW BEST ★', cx, this.vh / 2 + 10 + rows.length * 24 + 14, {
         size: 22, color: '#f2d98a', align: 'center', spacing: '6px', alpha: pulse,
       });
     }
 
     // The arena remembers: lifetime totals across every run.
-    let promptY = this.vh / 2 + 196;
+    let promptY = this.vh / 2 + 10 + rows.length * 24 + 58;
     if (this.careerRuns > 0) {
       const kata = this.careerBestKata > 0 ? `  ·  TOP KATA ×${this.careerBestKata}` : '';
       if (this.vw < 560) {
