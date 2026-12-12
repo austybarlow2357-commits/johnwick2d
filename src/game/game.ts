@@ -4966,6 +4966,10 @@ export class Game {
         size: 11, color: '#6b6f7d', align: 'center', spacing: '1px',
       });
     }
+    // The shelf count rides the pause screen too: the arena remembers.
+    this.text(ctx, `TROPHIES  ${this.ach.size} / ${ACHIEVEMENTS.length}`, cx, statsY + (narrow ? 66 : 48), {
+      size: 11, color: '#f2d98a', align: 'center', spacing: '2px',
+    });
   }
 
   private drawGameOver(ctx: CanvasRenderingContext2D) {
