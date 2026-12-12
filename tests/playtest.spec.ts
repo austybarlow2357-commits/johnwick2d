@@ -1484,6 +1484,34 @@ test('THE BLADE rides the belt: a sweep for the crowd, a slice for the answer', 
   expect(kind, 'the left hand answers with a sweep').toBe('sweep');
 });
 
+test('the room clock counts how long the room has been his problem', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  const t = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    const t0 = g.roomT;
+    return { t0, fresh: t0 < 2 };
+  });
+  expect(t.fresh, 'the clock starts at zero on a fresh room').toBe(true);
+
+  await page.waitForTimeout(2600);
+  const t1 = await page.evaluate(() => (window as any).__game.roomT);
+  expect(t1, 'and it keeps counting').toBeGreaterThan(2);
+
+  // A new room resets it: the clock belongs to the room, not the run.
+  const reset = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.roomT = 42;
+    g.newRoom();
+    return g.roomT;
+  });
+  expect(reset, 'a new room starts a new clock').toBe(0);
+});
+
 test('THE BLADE sweeps a crescent of light behind it', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);

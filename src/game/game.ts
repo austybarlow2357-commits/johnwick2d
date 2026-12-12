@@ -165,6 +165,8 @@ export class Game {
   markers = 1;
   roomsCleared = 0;
   runTime = 0;
+  /** How long the current room has been his problem. */
+  roomT = 0;
   best = 0;
   /** True when the run that just ended beat the stored best. */
   newBest = false;
@@ -368,6 +370,7 @@ export class Game {
   newRoom(quiet = false) {
     const d = DIFFS[this.diffIndex];
     this.room = generateRoom(this.roomIndex, this.seed, d.budget);
+    this.roomT = 0;
     const r = this.room;
     // Each biome gets its own key and tempo: the score travels with him.
     this.audio.setBiome(r.biome.id);
@@ -901,6 +904,7 @@ export class Game {
     if (this.roomSwap && this.roomFadeT <= 0.28) {
       this.roomSwap = false;
       this.roomIndex++;
+      this.roomT = 0;
       this.newRoom();
     }
     if (this.tonicT > 0) this.tonicT = Math.max(0, this.tonicT - dt);
@@ -937,6 +941,7 @@ export class Game {
     const sdt = dt * this.timeScale;
     this.runTime += sdt;
     this.room.time += sdt;
+    this.roomT += sdt;
 
     this.updatePlayer(sdt);
     this.updateProps(sdt);
@@ -4000,6 +4005,12 @@ export class Game {
     // story in the corner, in the same gold, for as long as it lasts.
     if (this.room.gilded) {
       this.text(ctx, 'GILDED  ·  EVERYTHING HERE IS WORTH MORE', 26, 108, { size: 11, color: '#e8b54a', spacing: '2px' });
+    }
+    // The clock on the room: how long the room has been his problem.
+    if (this.state === 'playing' && !this.room.cleared) {
+      const t = Math.floor(this.roomT);
+      this.text(ctx, `${String(Math.floor(t / 60)).padStart(1, '0')}:${String(t % 60).padStart(2, '0')}`,
+        26, this.room.gilded ? 130 : 108, { size: 11, color: '#6b6f7d', spacing: '2px' });
     }
 
     // --- top right: score / combo ---
