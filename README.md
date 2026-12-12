@@ -43,6 +43,7 @@ npm run shot      # a screenshot over CDP, for checking the look
 | Aim | mouse | right stick |
 | Fire | hold left mouse | `RT` |
 | Pistol whip | right mouse / `F` | `LT` |
+| The Blade, once carried | the whip key: sweep, then slice (`V` in the Job) | `LT` |
 | Knee slide (i-frames) | `Shift` / `Space` | `A` |
 | Reload | `R` | `X` |
 | Swap gun | `Q` | `Y` |
@@ -89,6 +90,19 @@ Systems that matter:
 - **Daisy**, the corgi, is a pickup. She is also a distraction.
 - **The floor remembers.** Blood, brass and bullet holes are baked into a per-room
   decal layer and stay until the room is left.
+- **THE BLADE rides the belt.** A wraith drops it; once it is out, the whip button
+  sweeps the crowd and slices the answer. Both runs keep it.
+- **The room keeps the clock.** The HUD counts how long the room has been his problem,
+  ROOM CLEAR names the room and the time, and a room that waves shows WAVE n/m.
+- **The kill feed.** The last names that fell ride the corner of the screen in both
+  runs, and age out after three seconds.
+- **Damage floats.** Every hit lifts its number off the enemy — gold for the rifle,
+  orange for steel — and the wounded elites (shield, brute, shotgunner) carry a bar
+  over the head.
+- **The gilded room** is rare: gold dust in the air, a richer clock line, and a trophy
+  for surviving it.
+- **THE TONIC** is heavy hands on a timer. Dash leaves ghosts. Trophies are remembered
+  forever and call out once.
 
 ### What you find
 
@@ -121,6 +135,9 @@ same night, rebuilt as a real first-person walk through the building — in Unit
   score. The end screen counts your kills and hers separately.
 - Six hearts, one magazine of six, `R` to reload, click to take the mouse, `Q` back
   to the lobby. Your best score persists (`jobBest`, through the page's localStorage).
+- The same polish rides over: the kill feed under the ledger, multi-kill callouts,
+  THE TONIC on a countdown, dash ghosts, blade streaks, damage numbers off the hit,
+  and the wounded elites' bars over their heads.
 - `Assets/Plugins/Bridge.jslib` is the wire: every frame the build publishes its state
   as JSON to `window.__job`, which is how the tests (and the screenshot harness) watch
   a WebGL page.

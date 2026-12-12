@@ -3800,6 +3800,22 @@ export class Game {
       // Boss name + hp is drawn in screen space by the HUD; add a crown glow.
       this.glows.push({ x: e.x, y: e.y - 20, r: 150, color: '#e8b54a', a: 0.3 });
     }
+
+    // The wounded elites carry a thin bar over the head: the shield, the
+    // brute, the shotgunner. The bosses get the HUD's bar; the small ones
+    // bleed quietly.
+    if (e.alive && !e.isBoss && e.maxHp >= 60 && e.hp < e.maxHp) {
+      const w = e.r * 2.2;
+      const x = e.x - w / 2;
+      const y = e.y - e.r * 3.1;
+      const frac = clamp(e.hp / e.maxHp, 0, 1);
+      ctx.save();
+      ctx.fillStyle = 'rgba(8,8,12,0.55)';
+      ctx.fillRect(x - 1, y - 1, w + 2, 5);
+      ctx.fillStyle = frac > 0.35 ? '#c94a4a' : '#e8b54a';
+      ctx.fillRect(x, y, w * frac, 3);
+      ctx.restore();
+    }
   }
 
   private drawBullets(ctx: CanvasRenderingContext2D) {

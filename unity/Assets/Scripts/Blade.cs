@@ -109,7 +109,7 @@ public class Blade : MonoBehaviour
       if (!h.alive) continue;
       if (InArc(h, 5f, 60))
       {
-        h.Damage(dmg, false);
+        h.Damage(dmg, false, true);
         game.rifle.Blood(h.pos + Vector3.up * 1.1f);
         hit = true;
       }
@@ -134,7 +134,7 @@ public class Blade : MonoBehaviour
       if (!h.alive) continue;
       if (InArc(h, 7f, 26))
       {
-        h.Damage(dmg, false);
+        h.Damage(dmg, false, true);
         game.rifle.Blood(h.pos + Vector3.up * 1.1f);
         hit = true;
       }

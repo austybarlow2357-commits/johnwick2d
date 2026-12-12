@@ -43,6 +43,10 @@ public class JobGame : MonoBehaviour
   readonly List<Dec> decals = new List<Dec>();
   readonly List<Ghost> ghosts = new List<Ghost>();
   class Ghost { public GameObject go; public float t; }
+  readonly List<Floater> floaters = new List<Floater>();
+  class Floater { public GameObject go; public TextMesh tm; public float t; }
+  readonly List<Bar> bars = new List<Bar>();
+  class Bar { public GameObject go; public Host h; }
   /** The blade's light, for the specs' eyes. */
   public int bladeArcs;
   readonly StringBuilder sb = new StringBuilder(256);
@@ -172,6 +176,21 @@ public class JobGame : MonoBehaviour
       if (gh.t > 0.24f) { Destroy(gh.go); ghosts.RemoveAt(i); }
     }
 
+    // The damage numbers rise and fade, always facing the camera — the 3D
+    // twin of the 2D floating numbers.
+    for (int i = floaters.Count - 1; i >= 0; i--)
+    {
+      var f = floaters[i];
+      f.t += dt;
+      if (f.t > 0.75f) { Destroy(f.go); floaters.RemoveAt(i); continue; }
+      f.go.transform.position += Vector3.up * 1.5f * dt;
+      var c = f.tm.color;
+      f.tm.color = new Color(c.r, c.g, c.b, Mathf.Clamp01(1f - f.t / 0.75f));
+      if (player.cam) f.go.transform.rotation = player.cam.transform.rotation;
+    }
+
+    UpdateBars();
+
     if (phase == "intro")
     {
       introT -= dt;
@@ -274,6 +293,22 @@ public class JobGame : MonoBehaviour
       }
       // Test hook: the page sets __tf_tonic and a bottle lands at his feet.
       if (TouchInput.Flag("tonic")) DropPickup(player.pos, "tonic");
+      // Test hook: the page sets __tf_dmg and a damage number floats up.
+      if (TouchInput.Flag("dmg"))
+        SpawnFloater(player.pos + player.cam.transform.forward * 4 + Vector3.up * 1.6f, 42, false);
+      // Test hook: the page sets __tf_bar and a wounded brute walks in —
+      // the elite bar rides over his head.
+      if (TouchInput.Flag("bar"))
+      {
+        var go = new GameObject("host");
+        var h = go.AddComponent<Host>();
+        h.player = player;
+        h.rooms = rooms;
+        h.game = this;
+        h.Setup(Host.Kind.Brute, player.pos + player.cam.transform.forward * 5, 7);
+        h.hp = 4;
+        hosts.Add(h);
+      }
       UpdatePickups(dt);
       hud.Tonic(player.tonicT);
       if (player.hp <= 0) End("YOU WENT DOWN");
@@ -493,6 +528,57 @@ public class JobGame : MonoBehaviour
     ghosts.Add(new Ghost { go = go, t = 0 });
   }
 
+  /// <summary>A damage number: it rides the hit, rises, and fades — the 3D
+  /// twin of the 2D floating numbers. Gold for the rifle, orange for the blade.</summary>
+  public void SpawnFloater(Vector3 at, int dmg, bool melee)
+  {
+    var go = new GameObject("floater", typeof(TextMesh));
+    go.transform.position = at + new Vector3(Random.Range(-0.35f, 0.35f), 0, 0);
+    var tm = go.GetComponent<TextMesh>();
+    tm.font = Hud.F();
+    tm.text = dmg.ToString();
+    tm.characterSize = dmg >= 4 ? 0.055f : 0.04f;
+    tm.color = melee ? Rooms.Hex("#ff9a5a") : Rooms.Hex("#ffd36a");
+    tm.anchor = TextAnchor.MiddleCenter;
+    tm.alignment = TextAlignment.Center;
+    floaters.Add(new Floater { go = go, tm = tm, t = 0 });
+    if (floaters.Count > 24) { Destroy(floaters[0].go); floaters.RemoveAt(0); }
+  }
+
+  /// <summary>The wounded elites carry a bar over the head: the sentinel and
+  /// the brute. The 3D twin of the 2D elite bar — it shrinks with the blood
+  /// loss and always faces the camera.</summary>
+  void UpdateBars()
+  {
+    foreach (var h in hosts)
+    {
+      bool want = h.alive && h.maxHp >= 5 && h.hp > 0 && h.hp < h.maxHp;
+      Bar have = null;
+      foreach (var b in bars) if (b.h == h) { have = b; break; }
+      if (want && have == null)
+      {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.GetComponent<MeshRenderer>().sharedMaterial = Rooms.Mat(Rooms.Hex("#c94a4a"), true, 1.8f);
+        Destroy(go.GetComponent<Collider>());
+        have = new Bar { go = go, h = h };
+        bars.Add(have);
+      }
+      else if (!want && have != null)
+      {
+        Destroy(have.go);
+        bars.Remove(have);
+      }
+    }
+    foreach (var b in bars)
+    {
+      if (!b.h.alive) continue;
+      float frac = Mathf.Clamp01((float)b.h.hp / b.h.maxHp);
+      b.go.transform.position = b.h.pos + Vector3.up * 3.4f;
+      b.go.transform.localScale = new Vector3(Mathf.Max(0.05f, 1.7f * frac), 0.14f, 0.14f);
+      if (player.cam) b.go.transform.rotation = player.cam.transform.rotation;
+    }
+  }
+
   /// <summary>The blade's light: a stretched steel streak where the swing
   /// lands, fading as the light goes. The 3D twin of the 2D crescent.</summary>
   public void SpawnBladeArc(Vector3 at, float yawDeg)
@@ -546,6 +632,8 @@ public class JobGame : MonoBehaviour
     foreach (var h in hosts) if (h.alive) alive++;
     sb.Append(",\"enemies\":").Append(alive);
     sb.Append(",\"ghosts\":").Append(ghosts.Count);
+    sb.Append(",\"floaters\":").Append(floaters.Count);
+    sb.Append(",\"bars\":").Append(bars.Count);
     sb.Append(",\"bladeArcs\":").Append(bladeArcs);
     // The kill feed as the specs read it: newest first, pipe-separated.
     sb.Append(",\"feed\":\"").Append(hud.FeedJoined()).Append('\"');

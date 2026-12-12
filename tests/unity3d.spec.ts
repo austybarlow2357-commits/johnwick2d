@@ -27,6 +27,9 @@ type Job = {
   enemies: number;
   ghosts: number;
   bladeArcs: number;
+  feed: string;
+  floaters: number;
+  bars: number;
   daisyX: number;
   daisyZ: number;
   hasBlade: boolean;
@@ -271,6 +274,34 @@ test('THE JOB calls out back-to-back kills, the same as the 2D run', async ({ pa
   const ach = await page.evaluate(() => localStorage.getItem('baba-yaga-ach') ?? '');
   expect(ach).toContain('first-blood');
   expect(ach).toContain('double');
+});
+
+test('THE JOB 3D floats a damage number off the hit', async ({ page }) => {
+  await page.goto('/unity/');
+  await waitPhase(page, 'play');
+
+  // The page sets the hook and a damage number rides the hit: it rises,
+  // then fades — the same as the 2D floating numbers.
+  await page.evaluate(() => { (window as any).__tf_dmg = true; });
+  await expect
+    .poll(async () => (await job(page))?.floaters ?? 0, { timeout: 4000, message: 'the damage number rises' })
+    .toBeGreaterThan(0);
+  await expect
+    .poll(async () => (await job(page))?.floaters ?? 0, { timeout: 4000, message: 'and fades away' })
+    .toBe(0);
+});
+
+test('THE JOB 3D wounded elites carry a bar over the head', async ({ page }) => {
+  await page.goto('/unity/');
+  await waitPhase(page, 'play');
+
+  // The page sets the hook and a wounded brute walks in: the elite bar
+  // rides over his head — the same as the 2D run.
+  await page.evaluate(() => { (window as any).__tf_bar = true; });
+  await expect
+    .poll(async () => (await job(page))?.bars ?? 0, { timeout: 4000, message: 'the elite bar rides over the head' })
+    .toBeGreaterThan(0);
+  await page.screenshot({ path: 'shots/unity-bar.png' });
 });
 
 test('THE JOB drinks THE TONIC, the same heavy hands as the 2D run', async ({ page }) => {

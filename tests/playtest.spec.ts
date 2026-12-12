@@ -1585,6 +1585,38 @@ test('hits float a damage number above the enemy', async ({ page }) => {
   expect(big.size, 'a 130-damage hit is a big number').toBe(20);
 });
 
+test('the wounded elites carry a bar over the head', async ({ page }) => {
+  await page.goto('/?auto=1');
+  await expect(page.locator('#boot')).toHaveCount(0);
+  await page.waitForFunction(() => (window as any).__game?.state === 'playing');
+
+  // Both draws happen in one evaluate: wounded vs whole, same frame. The
+  // shield spawns beside the player so the bar is on screen.
+  const painted = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.enemies.length = 0;
+    g.spawnEnemyFor('shield', g.player.x, g.player.y - 140, 0);
+    const e = g.enemies[0];
+    e.hp = e.maxHp * 0.5;
+    g.draw();
+    const withBar = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    e.hp = e.maxHp;
+    g.draw();
+    const whole = g.ctx.getImageData(0, 0, g.canvas.width, g.canvas.height).data;
+    let changed = 0;
+    for (let i = 0; i < withBar.length; i += 4) {
+      if (
+        Math.abs(withBar[i] - whole[i]) +
+        Math.abs(withBar[i + 1] - whole[i + 1]) +
+        Math.abs(withBar[i + 2] - whole[i + 2]) > 24
+      ) changed++;
+    }
+    return changed;
+  });
+  expect(painted, 'the bar paints over the head').toBeGreaterThan(40);
+});
+
 test('the room shows its wave ledger', async ({ page }) => {
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);

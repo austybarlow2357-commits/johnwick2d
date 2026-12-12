@@ -307,11 +307,13 @@ public class Host : MonoBehaviour
     }
   }
 
-  public void Damage(int n, bool daisy)
+  public void Damage(int n, bool daisy, bool melee = false)
   {
     hp -= n;
     lastDaisy = daisy;
     flashT = 0.12f;
+    // The damage number rides the hit: gold for the rifle, orange for steel.
+    game.SpawnFloater(pos + Vector3.up * 2.7f, n, melee);
     if (hp <= 0)
     {
       alive = false;
