@@ -63,10 +63,10 @@ URL params: `?seed=ANYTHING` for a reproducible run, `?auto=1` to skip the title
 ## The loop
 
 Rooms are generated from five symmetric layout templates. Clear a room, take what is
-lying in it, walk to the door. Five biomes cycle — **The New York Continental
-→ Osaka → Berlin → Paris → Venice** — each with its own weather (Venice gets snow,
-and snow is slow going), and every fifth room is a boss: **THE CLEANER**, who does
-not miss twice.
+lying in it, walk to the door. Six biomes cycle — **The New York Continental
+→ Osaka → Berlin → Paris → Venice → The Caravanserai** — each with its own weather
+(Venice gets snow, the caravanserai gets blowing sand, and weather is slow going),
+and every fifth room is a boss: **THE CLEANER**, who does not miss twice.
 
 Eight enemy archetypes, each a puzzle:
 
@@ -104,6 +104,10 @@ Systems that matter:
   for surviving it.
 - **THE TONIC** is heavy hands on a timer. Dash leaves ghosts. Trophies are remembered
   forever and call out once.
+- **Parry.** The blade answers lead: a swing during an enemy's shot knocks it aside,
+  counts the parry, and the thimble counts it double.
+- **Espresso.** Fast hands on a timer — the cup steams, the dash echoes tint, and the
+  gunner's sidearm drops ride the katana's runs.
 
 ### What you find
 
