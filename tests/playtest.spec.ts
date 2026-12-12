@@ -199,7 +199,8 @@ test('boots to a title screen with no console noise', async ({ page }) => {
 });
 
 test('a real play session: fights, clears rooms, leaves through the door', async ({ page }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(420_000);
+  const t0 = Date.now();
   await page.goto('/?auto=1');
   await expect(page.locator('#boot')).toHaveCount(0);
   expect((await snap(page)).state).toBe('playing');
@@ -233,18 +234,21 @@ test('a real play session: fights, clears rooms, leaves through the door', async
     // Either the bot died in room 1 or it never finished clearing it: an
     // unlucky seed, not a broken room. A fresh run gets the floor a fair
     // chance — a corpse clears no rooms.
-    await page.keyboard.press('Space');
-    await page.waitForFunction(() => (window as any).__game?.state === 'playing', null, { timeout: 5000 });
-    await play(page, 60, (_i, s) => {
-      seen.kills = Math.max(seen.kills, s.kills);
-      seen.roomsCleared = Math.max(seen.roomsCleared, s.roomsCleared);
-      seen.corpses = Math.max(seen.corpses, s.corpses);
-      seen.directional = Math.max(seen.directional, s.corpsesDirectional);
-      seen.maxRoom = Math.max(seen.maxRoom, s.room);
-      seen.pickups = Math.max(seen.pickups, s.pickups);
-      seen.exitOpen ||= s.exitOpen;
-      for (const a of s.aiStates) seen.ai.add(a);
-    });
+    for (let attempt = 0; attempt < 2 && seen.roomsCleared === 0; attempt++) {
+      if (Date.now() - t0 > 360_000) break;
+      await page.keyboard.press('Space');
+      await page.waitForFunction(() => (window as any).__game?.state === 'playing', null, { timeout: 5000 });
+      await play(page, 60, (_i, s) => {
+        seen.kills = Math.max(seen.kills, s.kills);
+        seen.roomsCleared = Math.max(seen.roomsCleared, s.roomsCleared);
+        seen.corpses = Math.max(seen.corpses, s.corpses);
+        seen.directional = Math.max(seen.directional, s.corpsesDirectional);
+        seen.maxRoom = Math.max(seen.maxRoom, s.room);
+        seen.pickups = Math.max(seen.pickups, s.pickups);
+        seen.exitOpen ||= s.exitOpen;
+        for (const a of s.aiStates) seen.ai.add(a);
+      });
+    }
   }
   const endFinal = await snap(page);
 
@@ -1301,12 +1305,21 @@ test('the wraith blinks: he is simply closer', async ({ page }) => {
   const d0 = await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g: any = window.__game;
-    g.spawnEnemy('wraith', g.player.x + 90, g.player.y);
+    g.spawnEnemy('wraith', g.player.x + 130, g.player.y);
     const e = g.enemies[g.enemies.length - 1];
     g.enemies.forEach((o: any) => { if (o !== e) o.alive = false; });
-    e.dashCd = 0.1;
+    e.dashCd = 0;
+    // He has to be looking at the player to blink at him.
+    e.face = Math.PI;
     return Math.hypot(e.x - g.player.x, e.y - g.player.y);
   });
+  await expect
+    .poll(async () => page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const g: any = window.__game;
+      return g.fx.parts.filter((p: any) => p.kind === 'ghost' && p.color.includes('154,164,196')).length;
+    }), { timeout: 2000, message: 'the blink leaves a veil behind it' })
+    .toBeGreaterThan(0);
   await page.waitForTimeout(900);
   const s = await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

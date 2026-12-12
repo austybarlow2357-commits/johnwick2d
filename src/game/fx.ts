@@ -94,9 +94,9 @@ export class FX {
   }
 
   /** The dash echo: a stretched oval along the dash line, fading behind. */
-  ghost(x: number, y: number, size: number, dir: number, life = 0.24) {
+  ghost(x: number, y: number, size: number, dir: number, life = 0.24, color = 'rgba(232,181,74,0.5)') {
     this.push({
-      x, y, vx: 0, vy: 0, life, maxLife: life, size, color: 'rgba(232,181,74,0.5)',
+      x, y, vx: 0, vy: 0, life, maxLife: life, size, color,
       kind: 'ghost', rot: dir, vrot: 0, drag: 0,
     });
   }

@@ -111,6 +111,8 @@ export class Game {
   decals: DecalLayer | null = null;
   /** The dash-echo clock: the suit leaves ghosts behind it. */
   private dashGhostT = 0;
+  /** The wraith's veil clock: the blink leaves a pale echo behind it. */
+  private wraithGhostT = 0;
 
   state: GameState = 'title';
   /** The 3D tower job, when it is running. */
@@ -1819,6 +1821,12 @@ export class Game {
           mvy = e.dashDirY;
           if (Math.random() < 0.6) {
             this.fx.smoke(e.x, e.y, 1, 'rgba(150,160,190,0.7)', -10);
+          }
+          // The veil stays where he was: a pale echo of the blink.
+          this.wraithGhostT -= dt;
+          if (this.wraithGhostT <= 0) {
+            this.wraithGhostT = 0.05;
+            this.fx.ghost(e.x, e.y, e.r * 1.1, Math.atan2(e.dashDirY, e.dashDirX), 0.26, 'rgba(154,164,196,0.5)');
           }
         } else if (e.dashCd <= 0 && sees && dToP < 520 && dToP > 70) {
           e.dashT = 0.19;
