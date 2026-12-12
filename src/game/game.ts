@@ -117,6 +117,8 @@ export class Game {
   /** Footprint cadence in the snow: distance walked and which foot next. */
   footDist = 0;
   footSide = 1;
+  /** Sand-dust timing: how long since the last puff behind his heels. */
+  dustT = 0;
   /** The dash-echo clock: the suit leaves ghosts behind it. */
   private dashGhostT = 0;
   /** The wraith's veil clock: the blink leaves a pale echo behind it. */
@@ -406,6 +408,7 @@ export class Game {
     this.decals = new DecalLayer(r.w, r.h, (this.seed + this.roomIndex * 31) >>> 0);
     this.footDist = 0;
     this.footSide = 1;
+    this.dustT = 0;
     this.camera.setRoom(r.w, r.h);
     this.player.x = r.w / 2;
     this.player.y = r.h / 2;
@@ -1149,6 +1152,17 @@ export class Game {
     if (moving && p.dashT <= 0) {
       p.walkPhase += dt * (crouching ? 8 : 14);
       p.face = dampAngle(p.face, Math.atan2(move.y, move.x), 14, dt);
+      // Sand kicks up behind fast feet: dust in the caravanserai's doorway.
+      if (r.biome.weather === 'sand' && !crouching) {
+        this.dustT -= dt;
+        if (this.dustT <= 0) {
+          this.dustT = 0.1;
+          this.fx.smoke(
+            p.x - Math.cos(p.face) * 10, p.y - Math.sin(p.face) * 10 + 4,
+            1, 'rgba(214,186,132,0.4)', -14,
+          );
+        }
+      }
       // Footprints in the snow: the suit writes where it has been, and
       // crouching writes them half as often.
       if ((r.biome.weather === 'snow' || r.biome.weather === 'sand') && this.decals) {

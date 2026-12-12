@@ -1178,6 +1178,17 @@ test('the sixth hotel is the caravanserai, and the sand gets in', async ({ page 
   await page.keyboard.up('KeyW');
   const steps = await page.evaluate(() => (window as any).__game.decals.steps);
   expect(steps, 'sand keeps the footprints').toBeGreaterThan(0);
+
+  // And fast feet through the doorway kick the dust up behind them.
+  const dust = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.player.vx = 240; g.player.vy = 0;
+    g.player.face = 0;
+    await new Promise((r) => setTimeout(r, 250));
+    return g.fx.parts.filter((p: any) => p.kind === 'smoke').length;
+  });
+  expect(dust, 'the caravanserai kicks up dust').toBeGreaterThan(0);
 });
 
 test('the job snows when the run snows', async ({ page }) => {
