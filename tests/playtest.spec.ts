@@ -1743,6 +1743,32 @@ test('the espresso buys fast hands', async ({ page }) => {
   });
   expect(res.fast, 'the cup fills twelve seconds').toBeGreaterThanOrEqual(11);
   expect(res.stacked, 'stacking tops up and never past twenty-four').toBeLessThanOrEqual(24);
+
+  // And the tracker job drinks too: the bolt cycles faster with the cup full.
+  const job = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g: any = window.__game;
+    g.roomIndex = 12;
+    g.startSnipe();
+    await new Promise((r) => setTimeout(r, 1600));
+    const s: any = g.snipe;
+    s.phase = 'play';
+    s.espressoT = 20;
+    s.mag = 6;
+    s.boltT = 0;
+    s.shoot();
+    const fastBolt = s.boltT;
+    s.espressoT = 0;
+    s.mag = 6;
+    s.boltT = 0;
+    s.shoot();
+    const slowBolt = s.boltT;
+    g.snipe = null;
+    g.state = 'playing';
+    g.showJob3D(false);
+    return { fastBolt, slowBolt };
+  });
+  expect(job.fastBolt, 'the espresso cycles the bolt faster').toBeLessThan(job.slowBolt);
 });
 
 test('the suit holds one half-breath when the hit would kill', async ({ page }) => {

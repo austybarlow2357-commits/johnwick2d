@@ -96,6 +96,9 @@ const GAP = 26;
 const MAG = 6;
 const RELOAD_T = 1.25;
 const BOLT_T = 0.42;
+/** Espresso: the bolt cycles faster and the hand is quicker. */
+const BOLT_FAST = 0.3;
+const RELOAD_FAST = 0.95;
 const SHOT_DMG = 62;
 
 const WAVES: EnemyKind[][] = [
@@ -153,6 +156,8 @@ export class SnipeJob {
   daisyKills = 0;
   combo = 0;
   private comboT = 0;
+  /** Espresso seconds left on the tracker's hands. */
+  private espressoT = 0;
   bestCombo = 0;
 
   // --- waves ------------------------------------------------------------------------
@@ -747,6 +752,7 @@ export class SnipeJob {
     const wantReload = inp.wasPressed('KeyR') || inp.btnPressed('reload');
 
     if (this.boltT > 0) this.boltT -= dt;
+    if (this.espressoT > 0) this.espressoT = Math.max(0, this.espressoT - dt);
     if (this.reloadT > 0) {
       this.reloadT -= dt;
       if (this.reloadT <= 0) {
@@ -755,7 +761,7 @@ export class SnipeJob {
       }
     }
     if (wantReload && this.reloadT <= 0 && this.mag < MAG) {
-      this.reloadT = RELOAD_T;
+      this.reloadT = this.espressoT > 0 ? RELOAD_FAST : RELOAD_T;
       this.audio.reload(true);
     }
     if (wantFire && this.phase === 'play') {
@@ -826,7 +832,8 @@ export class SnipeJob {
 
   private shoot() {
     this.mag--;
-    this.boltT = BOLT_T;
+    if (this.espressoT > 0) this.espressoT += 10;
+    this.boltT = this.espressoT > 0 ? BOLT_FAST : BOLT_T;
     this.recoil = 1;
     this.shake = Math.max(this.shake, 3.4);
     this.audio.shot('rifle');
@@ -864,7 +871,7 @@ export class SnipeJob {
     }
 
     if (this.mag === 0 && this.reloadT <= 0) {
-      this.reloadT = RELOAD_T;
+      this.reloadT = this.espressoT > 0 ? RELOAD_FAST : RELOAD_T;
       this.audio.reload(true);
     }
   }
@@ -1225,6 +1232,14 @@ export class SnipeJob {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, vw, vh);
     }
+    // Espresso: the world goes a shade quicker — a cool tint at the edges.
+    if (this.espressoT > 0) {
+      const g = ctx.createRadialGradient(vw / 2, vh / 2, vh * 0.34, vw / 2, vh / 2, vh * 0.8);
+      g.addColorStop(0, 'rgba(143,214,230,0)');
+      g.addColorStop(1, 'rgba(143,214,230,0.14)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, vw, vh);
+    }
 
     // Daisy's own sprite — the canvas one is only made once, at construction.
     if (!this.daisy.sprite) this.daisy.sprite = this.spriteFor('corgi', null, 'none');
@@ -1346,6 +1361,9 @@ export class SnipeJob {
       this.text(ctx, 'R TO RELOAD', vw / 2, vh - 52, { size: 12, color: '#ff8f6a', align: 'center', spacing: '3px', alpha: 0.6 + Math.sin(t * 8) * 0.3 });
     } else {
       this.text(ctx, 'RIFLE — ONE IN THE CHAMBER', vw / 2, vh - 52, { size: 10, color: '#6b6f7d', align: 'center', spacing: '2px' });
+    }
+    if (this.espressoT > 0) {
+      this.text(ctx, `THE ESPRESSO  fast hands  ${Math.ceil(this.espressoT)}s`, vw / 2, vh - 68, { size: 11, color: '#8fd6e6', align: 'center', spacing: '2px' });
     }
     this.text(ctx, 'DAISY IS INSIDE', 26, vh - 24, { size: 10, color: '#ff9ab8', spacing: '2px', alpha: 0.75 });
     this.text(ctx, 'ESC — BACK TO THE LOBBY', vw - 26, vh - 24, { size: 10, color: '#6b6f7d', align: 'right', spacing: '2px' });
