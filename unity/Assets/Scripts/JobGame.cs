@@ -363,6 +363,9 @@ public class JobGame : MonoBehaviour
   {
     // The shelf is shared between modes: THE JOB's kills count for it too.
     Unlock("first-blood");
+    // The kill feed: the name that fell, newest on top — the same corner
+    // the 2D run keeps its ledger in.
+    hud.Feed(daisyHit ? "DAISY" : h.kind.ToString().ToUpperInvariant());
     if (daisyHit)
     {
       daisyKills++;
@@ -544,6 +547,8 @@ public class JobGame : MonoBehaviour
     sb.Append(",\"enemies\":").Append(alive);
     sb.Append(",\"ghosts\":").Append(ghosts.Count);
     sb.Append(",\"bladeArcs\":").Append(bladeArcs);
+    // The kill feed as the specs read it: newest first, pipe-separated.
+    sb.Append(",\"feed\":\"").Append(hud.FeedJoined()).Append('\"');
     // A compact census of every living host, for the specs' eyes.
     sb.Append(",\"hosts\":[");
     bool first = true;

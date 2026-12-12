@@ -257,6 +257,16 @@ test('THE JOB calls out back-to-back kills, the same as the 2D run', async ({ pa
   // The callout rides for 1.1s; this catches it mid-flight.
   await page.screenshot({ path: 'shots/unity-streak.png' });
 
+  // The same names ride the kill feed, newest on top — and they age out.
+  const feedNow = (await job(page))?.feed ?? '';
+  expect(
+    feedNow.split('|').filter(Boolean).length,
+    'the 3D kill feed caught the names',
+  ).toBeGreaterThan(0);
+  await expect
+    .poll(async () => (await job(page))?.feed ?? '', { timeout: 8000, message: 'the 3D feed ages out' })
+    .toBe('');
+
   // The shelf is shared: THE JOB's kills feed the 2D trophy ledger.
   const ach = await page.evaluate(() => localStorage.getItem('baba-yaga-ach') ?? '');
   expect(ach).toContain('first-blood');

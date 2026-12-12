@@ -23,6 +23,8 @@ public class Hud : MonoBehaviour
   }
 
   Text score, banner, sub, hintL, hintR, magText, resume, endTitle, endRows, endPrompt, tracker, callout, tonic;
+  readonly Text[] feed = new Text[3];
+  readonly float[] feedT = new float[3];
   Image flash, endPanel;
   readonly Image[] hearts = new Image[6];
   readonly Image[] mags = new Image[6];
@@ -55,6 +57,15 @@ public class Hud : MonoBehaviour
     score = Txt(rootT, new Vector2(1, 1), new Vector2(-18, -14), 17, Rooms.Hex("#f2d98a"), TextAnchor.UpperRight);
     score.alignment = TextAnchor.UpperRight;
     SetLedgerWidth(score);
+
+    // The kill feed, under the ledger: the last three names that fell,
+    // newest on top — the same corner the 2D run keeps it in.
+    for (int i = 0; i < 3; i++)
+    {
+      feed[i] = Txt(rootT, new Vector2(1, 1), new Vector2(-18, -152 - i * 19), 12,
+        Rooms.Hex("#c9c6bd"), TextAnchor.UpperRight);
+      feed[i].text = "";
+    }
 
     // The chamber, bottom-centre.
     magText = Txt(rootT, new Vector2(0.5f, 0), new Vector2(0, 46), 15, Rooms.Hex("#e8e6df"), TextAnchor.LowerCenter);
@@ -151,6 +162,31 @@ public class Hud : MonoBehaviour
     calloutT = 1.1f;
   }
 
+  /// <summary>The kill feed: push a fallen name; the newest sits on top.</summary>
+  public void Feed(string name)
+  {
+    for (int i = feed.Length - 1; i > 0; i--)
+    {
+      feed[i].text = feed[i - 1].text;
+      feedT[i] = feedT[i - 1];
+    }
+    feed[0].text = name;
+    feedT[0] = 3f;
+  }
+
+  /// <summary>The names still in the feed, newest first, pipe-separated.</summary>
+  public string FeedJoined()
+  {
+    var s = new System.Text.StringBuilder();
+    for (int i = 0; i < feed.Length; i++)
+      if (feedT[i] > 0)
+      {
+        if (s.Length > 0) s.Append('|');
+        s.Append(feed[i].text);
+      }
+    return s.ToString();
+  }
+
   /// <summary>The tonic countdown: seconds of heavy hands left, or silence.</summary>
   public void Tonic(float s)
   {
@@ -187,6 +223,19 @@ public class Hud : MonoBehaviour
         callout.color = new Color(1f, 0.6f, 0.35f, 0);
         ((RectTransform)callout.transform).localScale = Vector3.one;
       }
+    }
+    // The kill feed ages out: three seconds, newest brightest, the rest dim.
+    for (int i = 0; i < feed.Length; i++)
+    {
+      if (feedT[i] <= 0) continue;
+      feedT[i] -= dt;
+      if (feedT[i] <= 0)
+      {
+        feedT[i] = 0;
+        feed[i].text = "";
+        continue;
+      }
+      feed[i].color = i == 0 ? Rooms.Hex("#c9c6bd") : Rooms.Hex("#6b6f7d");
     }
   }
 
